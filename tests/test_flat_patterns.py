@@ -110,22 +110,39 @@ def test_the_picture_marks_each_bend(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("text", "mm"),
+    ("text", "value", "unit"),
     [
-        ("3 mm", 3.0),
-        ("1/8 in", 3.175),
-        ('3/16"', 4.7625),
-        ("0.1875 in", 4.7625),
-        ("1-1/2 in", 38.1),
-        ("0.1875", 4.7625),  # the shop's units: inches here
-        ("11 ga", None),
-        ("", None),
-        ("1/0", None),
+        ("3 mm", "3", "mm"),
+        ("1/8 in", "0.125", "in"),
+        ('3/16"', "0.1875", "in"),
+        ("0.1875 in", "0.1875", "in"),
+        ("1-1/2 in", "1.5", "in"),
+        ("0.1875", "0.1875", None),  # a bare number: the material's unit says
+        ("4 ft", "4", "ft"),
+        ("1/3", "0.333333", None),
+        ("11 ga", None, None),
+        ("", None, None),
+        ("1/0", None, None),
+        ("1 2", None, None),
     ],
 )
-def test_a_materials_thickness_is_read_from_its_text(text, mm):
-    got = sheet.thickness_mm(text)
-    assert got == (pytest.approx(mm) if mm is not None else None)
+def test_a_length_is_read_as_the_shop_writes_it(text, value, unit):
+    from trammel.core import units
+
+    if value is None:
+        with pytest.raises(ValueError):
+            units.parse_length(text)
+    else:
+        assert units.parse_length(text) == (Decimal(value), unit)
+
+
+def test_a_material_matches_a_part_by_its_thickness_in_any_unit():
+    from trammel.shop.models import Material
+
+    inches = Material(thickness=Decimal("0.1875"), thickness_unit="in")
+    assert sheet.matches(inches.thickness_mm, 4.7625)
+    assert not sheet.matches(Material(thickness=Decimal("3"), thickness_unit="mm").thickness_mm, T)
+    assert Material(thickness=None).thickness_mm is None
 
 
 # ---------------------------------------------------------------------------
@@ -158,7 +175,9 @@ def test_a_sheet_metal_part_gets_its_flat_pattern_from_its_material(
     assert f'data-flat="/files/{doc.pk}/flat/"' in page
 
     # No material its thickness has a K-factor: the default, and which to set.
-    steel = Material.objects.create(name="Mild steel", category="metal", thickness="3/16 in")
+    steel = Material.objects.create(
+        name="Mild steel", category="metal", thickness=Decimal("0.1875"), thickness_unit="in"
+    )
     page = admin_client.get(f"/files/{doc.pk}/flat/").content.decode()
     assert "0.44, Trammel's default" in page and "Mild steel" in page
     assert f"{flat._num(_length(0.44) / 25.4, 3)} × 1.969 in" in page
@@ -176,7 +195,11 @@ def test_a_sheet_metal_part_gets_its_flat_pattern_from_its_material(
 
     # Two materials this thickness: the part says which it's made of.
     stainless = Material.objects.create(
-        name="Stainless", category="metal", thickness="0.1875", k_factor=Decimal("0.45")
+        name="Stainless",
+        category="metal",
+        thickness=Decimal("4.7625"),
+        thickness_unit="mm",
+        k_factor=Decimal("0.45"),
     )
     page = admin_client.get(f"/files/{doc.pk}/flat/").content.decode()
     assert "Made of" in page

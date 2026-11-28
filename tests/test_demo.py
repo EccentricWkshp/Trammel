@@ -107,7 +107,7 @@ def test_the_models_part_adds_a_tap_handle_and_a_bracket_once(
     tasks.run_pending()
 
     steel = Material.objects.get(name="Mild steel sheet, HRPO")
-    assert steel.k_factor == Decimal("0.36") and steel.thickness == "0.187 in"
+    assert steel.k_factor == Decimal("0.36") and str(steel) == "Mild steel sheet, HRPO 0.187 in"
     job = Job.objects.get(tags__contains=["models"])
     assert job.customer.name == "Ava Lindqvist" and job.status == "approved"
     wo = WorkOrder.objects.get(job=job)

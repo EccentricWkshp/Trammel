@@ -3,7 +3,7 @@
 {% block title %}Materials{% endblock %}
 {% block content %}
 <div class="heading-row"><h1>Materials</h1>{% if can_edit %}<a class="button" href="{% url 'shop:material_create' %}">Add material</a>{% endif %}</div>
-<p class="lede">What materials cost you, per unit. Quotes price materials from this list, plus markup. Give sheet goods their sheet size so they can be priced by area.</p>
+<p class="lede">What materials cost you, per unit. Quotes price materials from this list, plus markup. Give each its size as bought: a sheet's width × length prices it by area, and a stick's length converts it to inches.</p>
 <form method="get" class="filters" role="search">
   <label>Search <input type="search" name="q" value="{{ q }}"></label>
   <label>Category
@@ -16,7 +16,7 @@
 </form>
 <div class="table-wrap">
 <table>
-  <thead><tr>{% sort_th "name" "Material" %}{% sort_th "category" "Category" %}{% sort_th "vendor" "Vendor" %}{% sort_th "cost" "Cost" %}<th scope="col">Markup</th><th scope="col">Sheet size</th></tr></thead>
+  <thead><tr>{% sort_th "name" "Material" %}{% sort_th "category" "Category" %}{% sort_th "vendor" "Vendor" %}{% sort_th "cost" "Cost" %}<th scope="col">Markup</th><th scope="col">Size</th></tr></thead>
   <tbody>
   {% for m in materials %}
     <tr{% if not m.is_active %} class="inactive"{% endif %}>
@@ -25,7 +25,7 @@
       <td>{% if m.vendor %}{% if can_edit %}<a href="{{ m.vendor.get_absolute_url }}">{{ m.vendor }}</a>{% else %}{{ m.vendor }}{% endif %}{% endif %}{% if m.url %}{% if m.vendor %}<br>{% endif %}<a class="small" href="{{ m.url }}" target="_blank" rel="noopener noreferrer">Product page</a>{% endif %}</td>
       <td>{{ m.unit_cost|money }} / {{ m.get_unit_display }}</td>
       <td>{% if m.markup is not None %}{{ m.markup|floatformat:"-3" }}%{% else %}<span class="muted">default</span>{% endif %}</td>
-      <td>{% if m.sheet_width %}{{ m.sheet_width|floatformat:"-3" }} × {{ m.sheet_length|floatformat:"-3" }} {{ m.sheet_dimension_unit }}{% endif %}</td>
+      <td>{{ m.size_label }}</td>
     </tr>
   {% empty %}
     <tr><td colspan="6" class="muted">No materials{% if q or category %} match{% else %} yet{% endif %}.</td></tr>

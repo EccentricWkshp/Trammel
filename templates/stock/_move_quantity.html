@@ -1,0 +1,3 @@
+{% load trammel %}{% comment %}A ledger move's quantity in the unit of its day (services.with_units). The unit
+shows when `unit` is set, or when it isn't today's (`current`). A unit change
+reads as what it went from and to.{% endcomment %}{% if mv.unit_change %}{{ mv.unit_from }} → {{ mv.unit_to }}{% else %}{{ mv.quantity|qty }}{% if unit or mv.stock_unit != current %} {{ mv.stock_unit }}{% endif %}{% if mv.entered_unit %}<br><span class="muted small">entered {{ mv.entered_quantity|qty }} {{ mv.entered_unit }}</span>{% endif %}{% endif %}

@@ -34,6 +34,10 @@ from .models import Location, StockItem, StockLot, StockMove
 # material is added with its stock details.
 shop_hooks.materials_home_is("stock:list", "stock")
 shop_hooks.material_form_is("stock:add", "stock")
+# Stock is counted in the stock unit: it can't simply be edited, and Change stock
+# unit converts lots, their ledger and restock levels (0.11.4).
+shop_hooks.unit_lock(services.unit_lock)
+shop_hooks.on_unit_change(services.convert_stock)
 
 
 @scan.record
@@ -241,7 +245,7 @@ def material_stock(request, material):
         "low": tracked
         and item.min_quantity is not None
         and sum((x.qty_on_hand for x in lots), services.ZERO) <= item.min_quantity,
-        "moves": list(
+        "moves": services.with_units(
             StockMove.objects.filter(item=item)
             .select_related("lot", "location", "user")
             .order_by("-created_at", "-id")[:25]
@@ -252,6 +256,8 @@ def material_stock(request, material):
         "can_manage": can_manage,
         "can_costs": access.has_perm(request.actor, "core.see_costs"),
         "unit_label": material.get_unit_display(),
+        # 180 in is also 5 stick and 1 pack: read the way it's bought (0.11.4).
+        "also": material.also_in(sum((x.qty_on_hand for x in lots), services.ZERO)) if lots else [],
     }
     if can_manage:
         context["tracking_form"] = TrackingForm(instance=item, material=material)

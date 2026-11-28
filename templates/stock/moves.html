@@ -27,7 +27,7 @@
       <td>{{ mv.get_reason_display }}</td>
       <td><a href="{{ mv.lot.get_absolute_url }}">{{ mv.lot.number }}</a></td>
       <td>{{ mv.location }}</td>
-      <td class="num">{{ mv.quantity|qty }} {{ mv.item.material.unit }}{% if mv.entered_unit %}<br><span class="muted small">entered {{ mv.entered_quantity|qty }} {{ mv.entered_unit }}</span>{% endif %}</td>
+      <td class="num">{% include "stock/_move_quantity.html" with unit=True %}</td>
       {% if can_costs %}<td class="num">{{ mv.value|money }}</td>{% endif %}
       <td>{{ mv.note }}{% if mv.user %} <span class="muted small">· {{ mv.user.get_short_name }}</span>{% endif %}</td>
     </tr>

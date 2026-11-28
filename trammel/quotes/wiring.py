@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from trammel.core import access, dashboard, panels
 from trammel.jobs import hooks
+from trammel.shop import hooks as shop_hooks
 
 from .models import Quote, QuoteRevision, Status
 
@@ -138,3 +139,17 @@ def quotes_awaiting(request):
         empty="No quotes are waiting on a customer.",
         context={"today": today, "soon": today + dt.timedelta(days=7)},
     )
+
+
+@shop_hooks.on_unit_change
+def _keep_material_unit(change):
+    """A generic estimate left in "the material's own unit" meant the old one: say so,
+    so estimating it again after a stock unit change prices the same amount (0.11.4)."""
+    from .models import QuoteLine
+
+    for line in QuoteLine.objects.filter(material=change.material, estimator="generic"):
+        inputs = dict(line.inputs or {})
+        if inputs.get("material_unit"):
+            continue
+        inputs["material_unit"] = change.old_unit
+        QuoteLine.objects.filter(pk=line.pk).update(inputs=inputs)

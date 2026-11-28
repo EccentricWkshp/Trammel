@@ -20,7 +20,7 @@
     {% else %}
     <div class="row">
       <div><label for="use-qty">Quantity</label><input id="use-qty" type="text" inputmode="decimal" name="quantity" required></div>
-      <div><label for="use-unit">Unit</label><select id="use-unit" name="unit">{% for code, label in unit_choices %}<option value="{{ code }}"{% if code == material.unit %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+      <div><label for="use-unit">Unit</label><select id="use-unit" name="unit">{% for code, label in unit_choices %}<option value="{{ code }}"{% if code == material.use_unit %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
     </div>
     {% endif %}
     <details class="leftover"{% if lot.is_remnant %} open{% endif %}>

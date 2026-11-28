@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 import uuid
 from decimal import ROUND_HALF_UP, Decimal
+from fractions import Fraction
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -842,21 +843,21 @@ def returnable(wo, item: StockItem) -> list[tuple[StockMove, Decimal, Decimal]]:
     draws = StockMove.objects.filter(
         item=item, reason=Reason.CONSUME, source_type=USAGE, source_id__in=usage_ids
     ).order_by("-created_at", "-id")
-    back = {
-        row["source_id"]: (row["q"], row["v"])
-        for row in StockMove.objects.filter(
-            item=item,
-            reason__in=(Reason.RETURN, Reason.REMNANT),
-            source_type=USAGE,
-            source_id__in=usage_ids,
-        )
-        .values("source_id")
-        .annotate(q=Sum("quantity"), v=Sum("value"))
-    }
+    # Quantities in today's stock unit, whatever it was when they were recorded.
+    history = unit_history([item])[item.pk]
+    back: dict = {}
+    for row in StockMove.objects.filter(
+        item=item,
+        reason__in=(Reason.RETURN, Reason.REMNANT),
+        source_type=USAGE,
+        source_id__in=usage_ids,
+    ):
+        q, v = back.get(row.source_id, (ZERO, ZERO))
+        back[row.source_id] = (q + history.now(row.quantity, row.created_at), v + row.value)
     out = []
     for move in draws:
         q_back, v_back = back.get(move.source_id, (ZERO, ZERO))
-        q_left = -move.quantity - q_back
+        q_left = -history.now(move.quantity, move.created_at) - q_back
         if q_left > 0:
             out.append((move, q_left, -move.value - v_back))
     return out
@@ -890,9 +891,11 @@ def return_to_stock(
             "no more than that can be returned."
         )
     picks, remaining = [], qty
+    history = unit_history([item])[item.pk]
     for move, q_left, v_left in open_draws:
         take = min(q_left, remaining)
-        value = v_left if take == q_left else round_money(-move.value * take / -move.quantity)
+        drawn = -history.now(move.quantity, move.created_at)
+        value = v_left if take == q_left else round_money(-move.value * take / drawn)
         picks.append((move, take, value))
         remaining -= take
         if not remaining:
@@ -1042,7 +1045,20 @@ def valuation(as_of, group: str = "material") -> tuple[list[dict], dict]:
     else:
         keys = ["item__material__name", "item__material__unit", "item__material_id"]
     rows = []
-    for row in moves.values(*keys).annotate(q=Sum("quantity"), v=Sum("value")).order_by(*keys):
+    found = list(moves.values(*keys).annotate(q=Sum("quantity"), v=Sum("value")).order_by(*keys))
+    if group == "material":
+        # The sum is in the stock unit as of that day: shown in today's (0.11.4).
+        materials = [row["item__material_id"] for row in found]
+        items = dict(
+            StockItem.objects.filter(material_id__in=materials).values_list("material_id", "pk")
+        )
+        histories = unit_history(items.values())
+        for row in found:
+            history = histories.get(items.get(row["item__material_id"]))
+            scale = history.scale(as_of, by_date=True) if history else Fraction(1)
+            if scale != 1 and row["q"]:
+                row["q"] = _q(units.to_decimal(Fraction(row["q"]) * scale))
+    for row in found:
         if not row["q"] and not row["v"]:
             continue
         rows.append({"key": [row[k] for k in keys], "quantity": row["q"], "value": row["v"]})
@@ -1063,22 +1079,26 @@ def adjustments(start, end, group: str = "reason") -> tuple[list[dict], list, di
     moves = StockMove.objects.filter(
         reason__in=ADJUSTMENTS, created_at__date__range=(start, end)
     ).select_related("item__material", "lot", "location", "user")
-    keys = ["reason"] if group == "reason" else ["item__material__name", "item__material__unit"]
     summary = []
-    for row in moves.values(*keys).annotate(q=Sum("quantity"), v=Sum("value")).order_by(*keys):
-        if group == "reason":
+    if group == "reason":
+        for row in moves.values("reason").annotate(v=Sum("value")).order_by("reason"):
             label = Reason(row["reason"]).label
             summary.append({"name": label, "unit": "", "quantity": None, "value": row["v"]})
-        else:
-            summary.append(
-                {
-                    "name": row["item__material__name"],
-                    "unit": row["item__material__unit"],
-                    "quantity": row["q"],
-                    "value": row["v"],
-                }
+    else:
+        # Each move in today's stock unit, whatever it was then (0.11.4).
+        rows: dict = {}
+        all_moves = list(moves)
+        histories = unit_history({m.item_id for m in all_moves})
+        for m in all_moves:
+            material = m.item.material
+            row = rows.setdefault(
+                m.item_id,
+                {"name": material.name, "unit": material.unit, "quantity": ZERO, "value": ZERO},
             )
-    detail = list(moves.order_by("-created_at")[:500])
+            row["quantity"] += histories[m.item_id].now(m.quantity, m.created_at)
+            row["value"] += m.value
+        summary = sorted(rows.values(), key=lambda r: (r["name"], r["unit"]))
+    detail = with_units(moves.order_by("-created_at")[:500])
     sums = moves.aggregate(
         lost=Coalesce(Sum("value", filter=Q(value__lt=0)), ZERO),
         found=Coalesce(Sum("value", filter=Q(value__gt=0)), ZERO),
@@ -1167,3 +1187,139 @@ def plan_bom(wo, line, operation, steps=None) -> None:
             quantity=(part.quantity * line.quantity).quantize(Q4),
             unit=part.unit,
         )
+
+
+# ---------------------------------------------------------------------------
+# Stock unit changes (FR-STK-4, 0.11.4)
+# ---------------------------------------------------------------------------
+
+
+class UnitHistory:
+    """A stock item's unit changes, for reading ledger quantities recorded before
+    them. A move's quantity is in the stock unit of its time."""
+
+    def __init__(self, item_id, current_unit: str, changes=()):
+        self.item_id = item_id
+        self.current_unit = current_unit
+        self.changes = sorted(changes, key=lambda c: (c.created_at, str(c.id)))
+
+    def unit_at(self, when) -> str:
+        """The stock unit in effect at `when`."""
+        for change in self.changes:
+            if change.created_at > when:
+                return change.from_unit
+        return self.current_unit
+
+    def scale(self, when, *, by_date: bool = False) -> Fraction:
+        """What one stock unit at `when` is in today's: the product of every later
+        change. `by_date` counts changes from the day after `when` (a date)."""
+        out = Fraction(1)
+        for change in self.changes:
+            later = change.created_at.date() > when if by_date else change.created_at > when
+            if later:
+                out *= Fraction(change.to_quantity) / Fraction(change.from_quantity)
+        return out
+
+    def now(self, quantity, when) -> Decimal:
+        """`quantity`, recorded at `when`, in today's stock unit, to four places."""
+        scale = self.scale(when)
+        if scale == 1:
+            return quantity
+        return _q(units.to_decimal(Fraction(quantity) * scale))
+
+
+def unit_history(items) -> dict:
+    """{item id: UnitHistory} for stock items (or their ids, with the material
+    loaded on the items)."""
+    from .models import StockUnitChange
+
+    items = list(items)
+    ids = [getattr(i, "pk", i) for i in items]
+    current = {
+        row["pk"]: row["material__unit"]
+        for row in StockItem.objects.filter(pk__in=ids).values("pk", "material__unit")
+    }
+    by_item: dict = {}
+    for change in StockUnitChange.objects.filter(item_id__in=ids):
+        by_item.setdefault(change.item_id, []).append(change)
+    return {i: UnitHistory(i, current.get(i, ""), by_item.get(i, ())) for i in ids}
+
+
+def with_units(moves):
+    """`moves` as a list, each with `stock_unit`: the unit its quantity is in. A
+    unit change's own move reads as from → to, in `unit_change`."""
+    moves = list(moves)
+    histories = unit_history({m.item_id for m in moves})
+    for m in moves:
+        history = histories[m.item_id]
+        m.stock_unit = history.unit_at(m.created_at)
+        m.unit_change = m.reason == Reason.UNIT
+        if m.unit_change:
+            # Recorded just after its change, so stock_unit is the new unit; the
+            # count it left, and its unit, are in entered_*.
+            m.unit_from = f"{trim(m.entered_quantity)} {units.get(m.entered_unit).label}"
+            m.unit_to = f"{trim(m.entered_quantity + m.quantity)} {units.get(m.stock_unit).label}"
+    return moves
+
+
+def trim(value) -> str:
+    from trammel.core.money import trim_decimal
+
+    return trim_decimal(value) if value is not None else ""
+
+
+def unit_lock(material):
+    """What stock keeps in the material's stock unit (wiring registers it)."""
+    item = item_for(material)
+    if item is None:
+        return None
+    if item.moves.exists():
+        return ("stock and its history", "stock.manage")
+    if item.min_quantity is not None or item.reorder_quantity is not None:
+        return ("a restock level", "stock.manage")
+    return None
+
+
+def convert_stock(change) -> None:
+    """Count the material's stock in the new unit: each lot's quantity and cost,
+    with a `unit` move per lot so its moves still add up, and its restock levels."""
+    from .models import StockUnitChange
+
+    item = StockItem.objects.select_for_update().filter(material=change.material).first()
+    if item is None:
+        return
+    StockUnitChange.objects.create(
+        item=item,
+        from_unit=change.old_unit,
+        to_unit=change.new_unit,
+        from_quantity=change.old_quantity,
+        to_quantity=change.new_quantity,
+        user=change.user,
+    )
+    new_label = units.get(change.new_unit).label
+    for lot in StockLot.objects.select_for_update().filter(item=item):
+        lot.unit_cost = change.cost_to_new(lot.unit_cost)
+        lot.save(update_fields=["unit_cost"])
+        if lot.qty_on_hand <= 0:
+            continue
+        before = lot.qty_on_hand
+        after = change.to_new(before)
+        if after <= 0:
+            raise ValidationError(
+                f"{lot.number} holds {fmt(before, change.old_unit)}, which is less than "
+                f"0.0001 {new_label}. Pick a smaller unit."
+            )
+        _move(
+            lot,
+            Reason.UNIT,
+            after - before,
+            ZERO,
+            user=change.user,
+            note=f"Counted in {new_label} from now on: {change.label}",
+            entered=(before, change.old_unit),
+        )
+    for field in ("min_quantity", "reorder_quantity"):
+        value = getattr(item, field)
+        if value is not None:
+            setattr(item, field, change.to_new(value))
+    item.save(update_fields=["min_quantity", "reorder_quantity", "updated_at"])

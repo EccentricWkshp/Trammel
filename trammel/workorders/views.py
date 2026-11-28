@@ -54,7 +54,9 @@ class MaterialUseForm(forms.Form):
         help_text="Negative to correct an earlier entry, or to put stock back.",
     )
     unit = forms.ChoiceField(
-        choices=[("", "— material's own unit —"), *units.UNIT_CHOICES], required=False
+        # Blank: the unit the material is used in, else its stock unit (0.11.4).
+        choices=[("", "— the material's usual unit —"), *units.UNIT_CHOICES],
+        required=False,
     )
     unit_cost = MoneyInput(
         max_digits=14,

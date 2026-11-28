@@ -6,7 +6,7 @@
   {% if ctx.can_manage %}<p><a class="button" href="{% url 'stock:track' m.pk %}">Keep it in stock</a></p>{% endif %}
 {% else %}
   <dl class="facts-inline">
-    <div><dt>On hand</dt><dd>{{ ctx.on_hand|qty }} {{ ctx.unit_label }}{% if ctx.low %} <span class="badge priority-high">low</span>{% endif %}</dd></div>
+    <div><dt>On hand</dt><dd>{{ ctx.on_hand|qty }} {{ ctx.unit_label }}{% if ctx.also %} <span class="muted">({{ ctx.also|join:" · " }})</span>{% endif %}{% if ctx.low %} <span class="badge priority-high">low</span>{% endif %}</dd></div>
     {% if ctx.can_costs %}<div><dt>Value</dt><dd>{{ ctx.value|money }}</dd></div>{% endif %}
     {% if item.min_quantity is not None %}<div><dt>Restock at</dt><dd>{{ item.min_quantity|qty }}{% if item.reorder_quantity %}, buy {{ item.reorder_quantity|qty }}{% endif %}</dd></div>{% endif %}
     {% if item.default_location %}<div><dt>Kept in</dt><dd>{{ item.default_location }}</dd></div>{% endif %}
@@ -80,7 +80,7 @@
         <td>{{ mv.get_reason_display }}</td>
         <td><a href="{{ mv.lot.get_absolute_url }}">{{ mv.lot.number }}</a></td>
         <td>{{ mv.location }}</td>
-        <td class="num">{{ mv.quantity|qty }}</td>
+        <td class="num">{% include "stock/_move_quantity.html" with current=m.unit %}</td>
         {% if ctx.can_costs %}<td class="num">{{ mv.value|money }}</td>{% endif %}
         <td>{{ mv.note }}{% if mv.user %} <span class="muted small">· {{ mv.user.get_short_name }}</span>{% endif %}</td>
       </tr>

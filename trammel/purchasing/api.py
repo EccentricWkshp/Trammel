@@ -141,14 +141,18 @@ def add_line(request, po_id: UUID, payload: LineIn):
         from django.core.exceptions import ValidationError
 
         raise ValidationError({"unit_price": ["What does one unit cost?"]})
+    unit = payload.unit or start.get("unit") or "each"
     line = POLine(
         order=po,
         material=material,
         description=payload.description,
         vendor_sku=payload.vendor_sku or start.get("vendor_sku", ""),
         quantity=payload.quantity,
-        unit=payload.unit or start.get("unit") or "each",
-        unit_price=payload.unit_price if payload.unit_price is not None else start["unit_price"],
+        unit=unit,
+        # Blank: the suggested price, per the line's own unit.
+        unit_price=payload.unit_price
+        if payload.unit_price is not None
+        else services.price_for(po.vendor, material, unit),
         work_order=get_object_or_404(WorkOrder, pk=payload.work_order)
         if payload.work_order
         else None,

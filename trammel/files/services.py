@@ -337,7 +337,7 @@ def flat_pattern(document: Document, *, metric: bool = False):
     data = flat_data(document.current.blob)
     if data is None:
         return None
-    choice = sheet.choose(data["thickness"], document.sheet_material, metric=metric)
+    choice = sheet.choose(data["thickness"], document.sheet_material)
     return flat.pattern(data, choice.k_factor), choice
 
 

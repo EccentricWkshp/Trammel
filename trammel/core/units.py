@@ -13,6 +13,7 @@ how many are in a box). That is the job of the item, not of this table.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
@@ -66,6 +67,8 @@ _UNITS = [
     Unit("sheet", "sheet", "count", Fraction(Decimal("1"))),
     Unit("board", "board", "count", Fraction(Decimal("1"))),
     Unit("bar", "bar", "count", Fraction(Decimal("1"))),
+    Unit("stick", "stick", "count", Fraction(Decimal("1"))),
+    Unit("pack", "pack", "count", Fraction(Decimal("1"))),
     Unit("spool", "spool", "count", Fraction(Decimal("1"))),
     Unit("roll", "roll", "count", Fraction(Decimal("1"))),
     Unit("box", "box", "count", Fraction(Decimal("1"))),
@@ -117,3 +120,71 @@ def convert(value: Decimal | int | str, from_unit: str, to_unit: str) -> Decimal
 
 def canonical(value: Decimal | int | str, unit: str) -> Decimal:
     return _to_decimal(Fraction(Decimal(value)) * get(unit).factor)
+
+
+# -- Lengths as the shop writes them (0.11.4) ---------------------------------
+
+_LENGTH_WORDS = {
+    "mm": "mm",
+    "millimeter": "mm",
+    "millimeters": "mm",
+    "cm": "cm",
+    "m": "m",
+    "in": "in",
+    "inch": "in",
+    "inches": "in",
+    '"': "in",
+    "″": "in",
+    "”": "in",
+    "ft": "ft",
+    "foot": "ft",
+    "feet": "ft",
+    "'": "ft",
+    "′": "ft",
+    "’": "ft",
+    "yd": "yd",
+}
+_NUMBER = r"(?:(?P<whole>\d+)[\s-]+)?(?P<num>\d+(?:\.\d*)?|\.\d+)(?:\s*/\s*(?P<den>\d+))?"
+_LENGTH = re.compile(rf"^\s*{_NUMBER}\s*(?P<unit>[a-z\"″”'′’]*)\.?\s*$", re.IGNORECASE)
+
+
+def parse_length(text: str) -> tuple[Decimal, str | None]:
+    """A length as written: "3/16", "1-1/2 in", "0.032\"", "3 mm", "4 ft". Returns
+    the value, exactly where it can be (to six places), and the unit written, or
+    None for a bare number. Raises ValueError for anything else ("11 ga")."""
+    match = _LENGTH.match(text or "")
+    if not match:
+        raise ValueError(f"{text!r} isn't a length.")
+    word = match["unit"].lower()
+    if word and word not in _LENGTH_WORDS:
+        raise ValueError(f"{text!r} isn't a length.")
+    value = Fraction(Decimal(match["num"]))
+    if match["den"]:
+        if not int(match["den"]):
+            raise ValueError(f"{text!r} isn't a length.")
+        value /= int(match["den"])
+    if match["whole"]:
+        if not match["den"]:
+            raise ValueError(f"{text!r} isn't a length.")  # "1 2" isn't a number
+        value += int(match["whole"])
+    if value <= 0:
+        raise ValueError(f"{text!r} isn't more than zero.")
+    return _to_decimal(value).quantize(Decimal("0.000001")), _LENGTH_WORDS.get(word)
+
+
+def length_label(value, unit: str = "") -> str:
+    """A length to read: inches as a fraction where one is exact to 1/64 ("3/16",
+    "1-1/2"), anything else as a plain number ("0.032", "36", "3")."""
+    from trammel.core.money import trim_decimal
+
+    if value is None:
+        return ""
+    value = Decimal(value)
+    if unit == "in" and value != value.to_integral_value():
+        sixty_fourths = value * 64
+        if sixty_fourths == sixty_fourths.to_integral_value():
+            exact = Fraction(int(sixty_fourths), 64)
+            whole, part = divmod(exact, 1)
+            fraction = f"{part.numerator}/{part.denominator}"
+            return f"{whole}-{fraction}" if whole else fraction
+    return trim_decimal(value)

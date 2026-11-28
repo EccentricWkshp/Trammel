@@ -175,13 +175,14 @@ class Builder:
             name="Mild steel sheet, HRPO",
             defaults={
                 "category": "metal",
-                "thickness": "0.187 in",
+                "thickness": D("0.187"),
+                "thickness_unit": "in",
                 "k_factor": D("0.36"),
                 "unit": "sheet",
                 "unit_cost": D("96.00"),
-                "sheet_width": D("48"),
-                "sheet_length": D("96"),
-                "sheet_dimension_unit": "in",
+                "width": D("48"),
+                "length": D("96"),
+                "dimension_unit": "in",
                 "notes": "K-factor 0.36 and a 0.125 in inside bend radius: SendCutSend's "
                 "rule for 0.187 in HRPO mild steel.",
             },
@@ -609,35 +610,43 @@ class Builder:
         self.ply = material(
             "Baltic birch plywood",
             category="sheet",
-            thickness="1/8 in",
+            thickness=D("0.125"),
+            thickness_unit="in",
             unit="sheet",
             unit_cost=D("18.50"),
-            sheet_width=D("24"),
-            sheet_length=D("12"),
-            sheet_dimension_unit="in",
+            width=D("24"),
+            length=D("12"),
+            dimension_unit="in",
             vendor=self.edensaw,
         )
         self.acrylic = material(
             "Cast acrylic, clear",
             category="sheet",
-            thickness="3 mm",
+            thickness=D("3"),
+            thickness_unit="mm",
             unit="sheet",
             unit_cost=D("24.00"),
-            sheet_width=D("24"),
-            sheet_length=D("18"),
-            sheet_dimension_unit="in",
+            width=D("24"),
+            length=D("18"),
+            dimension_unit="in",
         )
         self.walnut = material(
             "Black walnut",
             category="lumber",
-            thickness="4/4",
+            thickness=D("1"),  # 4/4
+            thickness_unit="in",
             unit="board_ft",
             unit_cost=D("14.25"),
             vendor=self.crosscut,
             url="https://example.com/hardwoods/black-walnut-4-4",
         )
         self.maple = material(
-            "Hard maple", category="lumber", thickness="8/4", unit="board_ft", unit_cost=D("9.80")
+            "Hard maple",
+            category="lumber",
+            thickness=D("2"),  # 8/4
+            thickness_unit="in",
+            unit="board_ft",
+            unit_cost=D("9.80"),
         )
         self.pla = material(
             "PLA filament, black",

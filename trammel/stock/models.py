@@ -114,6 +114,7 @@ class Reason(models.TextChoices):
     SCRAP = "scrap", "Scrapped"
     VENDOR_RETURN = "vendor_return", "Returned to vendor"
     REVALUE = "revalue", "Cost adjusted"
+    UNIT = "unit", "Stock unit changed"
 
 
 class StockLot(models.Model):
@@ -228,6 +229,36 @@ class StockMove(AppendOnlyModel):
 
     def __str__(self) -> str:
         return f"{self.get_reason_display()} {self.quantity} of {self.item}"
+
+
+class StockUnitChange(AppendOnlyModel):
+    """A material counted in another unit from `created_at` on (0.11.4): `from_quantity`
+    of `from_unit` is `to_quantity` of `to_unit`.
+
+    The ledger's quantities are in the stock unit of their time. At a change, each
+    lot gets a `unit` move taking it from its old count to its new one, so a lot's
+    moves still add up to what it holds; moves from before it are read through
+    these rows (services.unit_history)."""
+
+    item = models.ForeignKey(StockItem, on_delete=models.PROTECT, related_name="unit_changes")
+    from_unit = models.CharField(max_length=12)
+    to_unit = models.CharField(max_length=12)
+    from_quantity = models.DecimalField(**QTY)
+    to_quantity = models.DecimalField(**QTY)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
+
+    class Meta:
+        ordering = ["created_at", "id"]
+
+    def __str__(self) -> str:
+        from trammel.core.money import trim_decimal
+
+        return (
+            f"{trim_decimal(self.from_quantity)} {self.from_unit} = "
+            f"{trim_decimal(self.to_quantity)} {self.to_unit}"
+        )
 
 
 class BOMLine(models.Model):

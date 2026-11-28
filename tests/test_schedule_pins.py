@@ -232,8 +232,12 @@ def test_a_pinned_operation_can_be_finished_outside_shop_hours(shop, admin, admi
     wos.pin_operation(op, pinned_date=MONDAY.date(), pinned_overtime=True)
     assert _span(_plan(), big) == (MONDAY, TUESDAY.replace(hour=12))
 
-    # The Schedule page widens Monday and shades the time outside shop hours.
-    page = admin_client.get("/work-orders/schedule/?week=2026-11-16").content.decode()
+    # The Schedule page widens Monday and shades the time outside shop hours. It
+    # plans from the real time, so the pin goes on the next real Monday.
+    today = dt.date.today()
+    next_monday = today + dt.timedelta(days=7 - today.weekday())
+    wos.pin_operation(op, pinned_date=next_monday, pinned_overtime=True)
+    page = _schedule_page(admin_client, big)
     assert 'class="after-hours"' in page and "outside shop hours" in page
     # The operation form: the start time and staying late go with the day.
     admin_client.post(

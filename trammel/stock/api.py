@@ -93,11 +93,17 @@ class MoveOut(Schema):
     location: UUID
     reason: str
     quantity: Decimal
+    #: The stock unit `quantity` is in: the material's at the time (0.11.4).
+    unit: str = ""
     note: str
 
     @staticmethod
     def resolve_lot(obj):
         return obj.lot.number
+
+    @staticmethod
+    def resolve_unit(obj):
+        return getattr(obj, "stock_unit", "")
 
     @staticmethod
     def resolve_material(obj):
@@ -180,7 +186,7 @@ def list_moves(request, material: UUID | None = None, limit: int = 100):
     qs = StockMove.objects.select_related("lot", "item").order_by("-created_at", "-id")
     if material:
         qs = qs.filter(item__material_id=material)
-    return qs[: max(1, min(limit, 1000))]
+    return services.with_units(qs[: max(1, min(limit, 1000))])
 
 
 @router.post("/receive", response={201: LotOut})

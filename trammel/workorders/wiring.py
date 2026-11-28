@@ -4,12 +4,22 @@ from django.urls import reverse
 from trammel.core import access, dashboard, panels
 from trammel.core.access import SYSTEM
 from trammel.jobs import hooks
+from trammel.shop import hooks as shop_hooks
 
 from . import hooks as hooks_wo
-from .models import ACTIVE, Status, WorkOrder
+from .models import ACTIVE, PlannedMaterial, Status, WorkOrder
 from .models import Operation as _Op
 
 OpStatus = _Op.State
+
+
+@shop_hooks.on_unit_change
+def _keep_planned_unit(change):
+    """A planned material with no unit was planned in the stock unit: the old one.
+    Say so, so a stock unit change doesn't change how much is planned (0.11.4)."""
+    PlannedMaterial.objects.filter(material=change.material, unit="").exclude(quantity=None).update(
+        unit=change.old_unit
+    )
 
 
 @panels.register("quotes.quoterevision")

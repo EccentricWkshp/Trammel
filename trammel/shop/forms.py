@@ -1,9 +1,18 @@
 from django import forms
+from django.core.exceptions import ValidationError
 from django.db.models import Q
 
 from trammel.core import units
 
-from .models import Machine, Material, MaterialBarcode, MaterialUnit, Vendor
+from .models import (
+    Machine,
+    Material,
+    MaterialBarcode,
+    MaterialUnit,
+    Vendor,
+    read_size,
+    unit_locked,
+)
 
 WEAR_ROWS = 4
 
@@ -101,34 +110,114 @@ class MachineForm(forms.ModelForm):
         return super().save(commit=commit)
 
 
+def _size_field(label: str, help_text: str = "") -> forms.CharField:
+    return forms.CharField(
+        label=label,
+        required=False,
+        max_length=32,
+        help_text=help_text,
+        widget=forms.TextInput(attrs={"inputmode": "decimal", "autocomplete": "off"}),
+    )
+
+
 class MaterialForm(forms.ModelForm):
+    # Typed as the shop writes them: 0.125, 1/8, 1-1/2, 3 mm (0.11.4).
+    thickness = _size_field(
+        "Thickness",
+        "With its unit: 1/8 in, 0.032 in, 3 mm, or 4/4 for lumber. Flat patterns of parts "
+        "this thickness use its K-factor.",
+    )
+    width = _size_field("Width")
+    length = _size_field(
+        "Length",
+        "One piece as it's bought. Counted in sheets or each, its width × length prices it "
+        "by area, and its length alone converts it to a length (a 36 in stick).",
+    )
+
     class Meta:
         model = Material
         fields = [
             "name",
             "category",
             "thickness",
+            "width",
+            "length",
+            "dimension_unit",
             "k_factor",
             "vendor",
             "sku",
             "url",
             "unit",
             "unit_cost",
+            "purchase_unit",
+            "usage_unit",
             "markup",
-            "sheet_width",
-            "sheet_length",
-            "sheet_dimension_unit",
             "notes",
         ]
         widgets = {"notes": forms.Textarea(attrs={"rows": 3})}
+        help_texts = {
+            "dimension_unit": "Left blank, a unit typed with the width or length is used, "
+            "else the shop's."
+        }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        if not self.is_bound:
+            for name in Material.DIMENSIONS:
+                value = getattr(self.instance, name)
+                if value is not None:
+                    self.initial[name] = (
+                        self.instance.thickness_text
+                        if name == "thickness"
+                        else self.instance.dimension_label(value)
+                    )
         current = self.instance.vendor_id
         self.fields["vendor"].queryset = Vendor.objects.filter(
             Q(is_active=True) | Q(pk=current)
         ).order_by("name")
         self.fields["vendor"].empty_label = "—"
+        material = self.instance
+        if material.pk is None:
+            # A new material has no conversions yet: these come once it has them.
+            del self.fields["purchase_unit"]
+            del self.fields["usage_unit"]
+            return
+        stock_label = units.get(material.unit).label
+        for name in ("purchase_unit", "usage_unit"):
+            self.fields[name].choices = [
+                ("", f"— {stock_label}, its stock unit —"),
+                *[(c, label) for c, label in material.unit_choices() if c != material.unit],
+            ]
+        locked = unit_locked(material)
+        if locked:
+            # Counted in it already: Change stock unit converts what is (0.11.4).
+            self.fields["unit"].disabled = True
+            self.fields[
+                "unit"
+            ].help_text = (
+                f"{locked} To count it in another unit, use Change stock unit on its page."
+            )
+
+    def clean(self):
+        data = super().clean()
+        raw = {name: self.data.get(self.add_prefix(name), "") for name in Material.DIMENSIONS}
+        try:
+            values, unit, thickness_unit = read_size(
+                raw, data.get("dimension_unit") or "", self.instance.thickness_unit
+            )
+        except ValidationError as exc:
+            for field, messages in exc.message_dict.items():
+                for message in messages:
+                    self.add_error(field, message)
+            for name in Material.DIMENSIONS:
+                if name in data:
+                    data[name] = None  # not text on the model while it's shown again
+            return data
+        data.update(values)
+        data["dimension_unit"] = unit
+        # Not a field of its own: the unit typed with the thickness.
+        self.instance.thickness_unit = thickness_unit
+        return data
 
 
 class _ForMaterial(forms.ModelForm):

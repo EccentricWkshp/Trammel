@@ -10,7 +10,8 @@ that completes a line brings in exactly what is left of it.
 from __future__ import annotations
 
 import datetime as dt
-from decimal import ROUND_DOWN, Decimal
+from decimal import ROUND_DOWN, ROUND_UP, Decimal
+from fractions import Fraction
 
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
@@ -148,11 +149,29 @@ def suggest(vendor, material: Material) -> dict:
             "unit_price": item.last_price,
             "unit": item.last_unit or material.unit,
         }
+    unit = material.buy_unit
+    try:
+        price = material.cost_per(unit).quantize(Decimal("0.0001"))
+    except units.IncompatibleUnits:
+        unit, price = material.unit, material.unit_cost
     return {
         "vendor_sku": item.vendor_sku if item else material.sku,
-        "unit_price": material.unit_cost,
-        "unit": material.unit,
+        "unit_price": price,
+        "unit": unit,
     }
+
+
+def price_for(vendor, material: Material, unit: str) -> Decimal:
+    """What one `unit` of `material` starts at on a line: the suggested price
+    (`suggest`), said per `unit` when that's another unit than it's in."""
+    start = suggest(vendor, material)
+    if not unit or unit == start["unit"]:
+        return start["unit_price"]
+    try:
+        ratio = material.per_stock_unit(unit) / material.per_stock_unit(start["unit"])
+    except units.IncompatibleUnits:
+        return start["unit_price"]
+    return (start["unit_price"] * ratio).quantize(Decimal("0.0001"))
 
 
 @transaction.atomic
@@ -347,7 +366,11 @@ def unreceive(receipt: PurchaseReceipt, *, user=None, reason: str = "") -> Purch
     lot = None
     if receipt.lot is not None:
         lot = StockLot.objects.select_for_update().get(pk=receipt.lot_id)
-        if lot.qty_on_hand != lot.moves.filter(reason="receive").first().quantity or (
+        first = lot.moves.filter(reason="receive").first()
+        history = stock.unit_history([lot.item_id])[lot.item_id]
+        # What came in, in today's stock unit: the material may be counted in
+        # another unit since (0.11.4).
+        if lot.qty_on_hand != history.now(first.quantity, first.created_at) or (
             lot.value_on_hand != receipt.value
         ):
             raise ValidationError(
@@ -358,14 +381,18 @@ def unreceive(receipt: PurchaseReceipt, *, user=None, reason: str = "") -> Purch
         material = line.material
         if receipt.previous_unit_cost is not None and line.update_cost:
             current = Material.objects.get(pk=material.pk).unit_cost
-            if current == lot.unit_cost and current != receipt.previous_unit_cost:
-                Material.objects.filter(pk=material.pk).update(unit_cost=receipt.previous_unit_cost)
+            # The cost it had then, per today's stock unit.
+            scale = history.scale(receipt.created_at)
+            previous = receipt.previous_unit_cost
+            if scale != 1:
+                previous = units.to_decimal(Fraction(previous) / scale).quantize(Decimal("0.0001"))
+            if current == lot.unit_cost and current != previous:
+                Material.objects.filter(pk=material.pk).update(unit_cost=previous)
                 stock.refresh_costs_using(material)
                 audit.record(
                     "material.cost",
                     material,
-                    summary=f"{material}: cost back to {receipt.previous_unit_cost} "
-                    f"({po} receipt undone)",
+                    summary=f"{material}: cost back to {previous} ({po} receipt undone)",
                 )
     reversal = PurchaseReceipt.objects.create(
         order=po,
@@ -534,7 +561,8 @@ def adjust_landed_cost(po: PurchaseOrder, *, amount: Decimal, reason: str, user=
             if receipt.lot_id:
                 lot = StockLot.objects.get(pk=receipt.lot_id)
                 first = lot.moves.filter(reason="receive").first()
-                came_in = first.quantity if first else ZERO
+                history = stock.unit_history([lot.item_id])[lot.item_id]
+                came_in = history.now(first.quantity, first.created_at) if first else ZERO
                 if came_in > 0 and lot.qty_on_hand > 0:
                     on_hand = round_money(part * min(Decimal(1), lot.qty_on_hand / came_in))
                     applied = stock.revalue(
@@ -625,6 +653,9 @@ def orders_for_restock(items, *, user=None) -> tuple[list[PurchaseOrder], list]:
                 qty = material.convert(need, material.unit, unit)
             except units.IncompatibleUnits:
                 unit, qty = material.unit, need
+            if unit != material.unit and units.get(unit).dimension == "count":
+                # Packs and sticks come whole: 100 in short is 1 pack, not 0.5556.
+                qty = qty.quantize(Decimal("1"), rounding=ROUND_UP)
             save_line(
                 POLine(
                     order=po,

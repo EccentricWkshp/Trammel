@@ -13,6 +13,7 @@ urlpatterns = [
     path("materials/<uuid:pk>/", views.material_detail, name="material"),
     path("materials/<uuid:pk>/edit/", views.edit, {"kind": "material"}, name="material_edit"),
     path("materials/<uuid:pk>/conversions/", views.conversion_add, name="conversion_add"),
+    path("materials/<uuid:pk>/stock-unit/", views.stock_unit, name="stock_unit"),
     path(
         "materials/<uuid:pk>/conversions/<uuid:row_pk>/delete/",
         views.conversion_delete,

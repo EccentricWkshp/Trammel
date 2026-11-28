@@ -801,7 +801,7 @@ def record_material(
         raise ValidationError("Enter a quantity.")
     source = MaterialUsage.Source.MANUAL
     if material is not None:
-        unit = unit or material.unit
+        unit = unit or material.use_unit
         description = description or str(material)
         handled = hooks.handle_material(
             wo,

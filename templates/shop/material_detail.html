@@ -30,9 +30,8 @@
       <h2 id="details-heading">Details</h2>
       <dl class="facts">
         <dt>Markup</dt><dd>{% if material.markup is not None %}{{ material.markup|floatformat:"-3" }}%{% else %}<span class="muted">Default markup on materials</span>{% endif %}</dd>
-        {% if material.thickness %}<dt>Thickness</dt><dd>{{ material.thickness }}</dd>{% endif %}
+        {% if material.size_label %}<dt>Size</dt><dd>{{ material.size_label }}{% if material.length and material.unit_is_count %} <span class="muted small">one {{ material.get_unit_display }}</span>{% endif %}</dd>{% endif %}
         {% if material.k_factor is not None %}<dt>K-factor</dt><dd>{{ material.k_factor|qty }} <span class="muted small">for flat patterns of sheet metal parts this thickness</span></dd>{% endif %}
-        {% if material.sheet_width %}<dt>Sheet size</dt><dd>{{ material.sheet_width|floatformat:"-3" }} × {{ material.sheet_length|floatformat:"-3" }} {{ material.sheet_dimension_unit }}</dd>{% endif %}
       </dl>
       {% if material.url %}<p><a href="{{ material.url }}" target="_blank" rel="noopener noreferrer">Open the product page</a></p>{% endif %}
       {% if material.notes %}<h3>Notes</h3><p class="prewrap">{{ material.notes }}</p>{% endif %}
@@ -40,8 +39,14 @@
 
     <section class="card" id="conversions" aria-labelledby="conversions-heading">
       <h2 id="conversions-heading">Units</h2>
-      <p class="muted small">Stock is counted, and cost is given, per {{ material.get_unit_display }}. Quantities can be entered in:
+      <p class="muted small">Stock is counted, and cost is given, per {{ material.get_unit_display }}{% if can_edit %} (<a href="{% url 'shop:stock_unit' material.pk %}">Change stock unit</a>){% endif %}. Quantities can be entered in:
         {% for code, label in unit_options %}{{ label }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>
+      {% if material.purchase_unit or material.usage_unit %}
+      <dl class="facts">
+        {% if material.purchase_unit %}<dt>Bought in</dt><dd>{{ material.get_purchase_unit_display }}</dd>{% endif %}
+        {% if material.usage_unit %}<dt>Used in</dt><dd>{{ material.get_usage_unit_display }}</dd>{% endif %}
+      </dl>
+      {% endif %}
       {% if material.conversions.all %}
       <ul class="plain">
         {% for row in material.conversions.all %}

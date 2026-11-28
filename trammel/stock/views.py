@@ -269,6 +269,8 @@ def moves(request):
             header.append("value")
 
         def rows():
+            # Each quantity is in the stock unit of its day (0.11.4).
+            histories = services.unit_history(qs.values_list("item_id", flat=True).distinct())
             for m in qs.iterator():
                 row = [
                     m.created_at.date(),
@@ -277,13 +279,14 @@ def moves(request):
                     m.location.path,
                     m.get_reason_display(),
                     m.quantity,
-                    m.item.material.unit,
+                    histories[m.item_id].unit_at(m.created_at),
                     m.note,
                 ]
                 yield [*row, m.value] if can_costs else row
 
         return csv_response("stock-movements.csv", header, rows())
     page = paginate(request, qs)
+    page.object_list = services.with_units(page.object_list)
     query = urlencode({k: v for k, v in request.GET.items() if k != "page" and v})
     return render(
         request,
@@ -398,7 +401,9 @@ def lot_detail(request, pk):
         {
             "lot": lot,
             "material": material,
-            "moves": lot.moves.select_related("location", "user").order_by("created_at", "id"),
+            "moves": services.with_units(
+                lot.moves.select_related("location", "user").order_by("created_at", "id")
+            ),
             "can_edit": can_edit,
             "can_costs": access.has_perm(request.actor, "core.see_costs"),
             "locations": Location.objects.filter(is_active=True) if can_edit else [],

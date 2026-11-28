@@ -2,19 +2,20 @@ from __future__ import annotations
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import ValidationError
 from django.db.models import Count, Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 
-from trammel.core import access, archive, audit, panels, sorting
+from trammel.core import access, archive, audit, panels, sorting, units
 from trammel.core.services import save_audited
 from trammel.core.web import permission_required
 
 from . import hooks
 from .forms import MachineForm, MaterialBarcodeForm, MaterialForm, MaterialUnitForm, VendorForm
-from .models import Machine, Material, MaterialBarcode, MaterialUnit, Vendor
+from .models import Machine, Material, MaterialBarcode, MaterialUnit, Vendor, unit_locked
 
 #: One permission per kind covers adding, editing, archiving and deleting it:
 #: machines may be the shop's call, materials staff's, vendors an admin's.
@@ -167,7 +168,68 @@ def conversion_delete(request, pk, row_pk):
     row.delete()
     audit.record("material.conversion_delete", material, summary=f"{material}: removed {label}")
     messages.success(request, f"Removed {label}.")
+    cleared = material.drop_unconvertible_defaults()
+    if cleared:
+        messages.info(request, f"It's no longer {' or '.join(cleared)} that unit by default.")
     return redirect(_material_tab(material))
+
+
+@permission_required("shop.manage_materials")
+def stock_unit(request, pk):
+    """Change stock unit (0.11.4): pick the unit, say how it relates to the old
+    one, see what it does, then confirm."""
+    from . import stock_unit as su
+
+    material = access.get_or_404(
+        request.actor,
+        PERMS["material"],
+        Material.objects.prefetch_related("conversions"),
+        pk=pk,
+    )
+    for perm in sorted(hooks.unit_change_permissions(material)):
+        access.require(request.actor, perm)
+    data = request.POST if request.method == "POST" else request.GET
+    new_unit = data.get("unit", "")
+    if new_unit and new_unit not in units.UNITS:
+        new_unit = ""
+    known = su.suggested(material, new_unit) if new_unit else None
+    fixed = bool(new_unit) and units.compatible(material.unit, new_unit)
+    old_q = data.get("old_quantity") or (known[0] if known else "1")
+    new_q = data.get("new_quantity") or (known[1] if known else "")
+    if request.method == "POST":
+        try:
+            change = su.change_stock_unit(
+                material,
+                new_unit,
+                old_quantity=None if fixed else old_q,
+                new_quantity=None if fixed else new_q,
+                user=request.user,
+            )
+        except ValidationError as exc:
+            messages.error(request, " ".join(exc.messages))
+        else:
+            messages.success(
+                request,
+                f"{material.name} is counted in {units.get(new_unit).label} from now on "
+                f"({change.label}).",
+            )
+            return redirect(material.get_absolute_url())
+    return render(
+        request,
+        "shop/stock_unit.html",
+        {
+            "material": material,
+            "choices": su.choices(material),
+            "new_unit": new_unit,
+            "new_label": units.get(new_unit).label if new_unit else "",
+            "old_label": units.get(material.unit).label,
+            "old_quantity": old_q,
+            "new_quantity": new_q,
+            "fixed": fixed,
+            "locked": unit_locked(material),
+            "materials_home": hooks.materials_home(),
+        },
+    )
 
 
 @permission_required("shop.manage_materials")

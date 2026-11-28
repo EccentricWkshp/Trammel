@@ -117,10 +117,11 @@ class LineForm(forms.ModelForm):
             self.add_error("material", "Pick a material, or describe the item.")
         if data.get("unit_price") is None:
             if data.get("material"):
-                from .services import suggest
+                from .services import price_for
 
-                # Blank: the last price paid this vendor, else the material's cost.
-                data["unit_price"] = suggest(self.vendor, data["material"])["unit_price"]
+                # Blank: the last price paid this vendor, else the material's cost,
+                # per the line's own unit.
+                data["unit_price"] = price_for(self.vendor, data["material"], data.get("unit"))
             else:
                 self.add_error("unit_price", "What does one unit cost?")
         return data

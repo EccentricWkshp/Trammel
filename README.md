@@ -49,9 +49,12 @@ printing, laser work. Self-hosted: the data stays on the shop's own hardware.
   and a printed sheet (or PDF). The flat pattern prints on the traveler.
   Checked against Fusion's own flat pattern export, to within 0.0001 in.
 - **Machines, materials and vendors** — a machine rate calculator, a materials
-  price list linked to vendors with product pages and files.
+  price list linked to vendors with product pages and files, and each
+  material's size (thickness, width and length, typed as 1/8, 1-1/2 or 3 mm):
+  a sheet's prices it by area, a stick's length converts it to inches.
 - **Stock and purchasing** — stock locations, lots and a ledger, units and
-  barcodes per material, remnants kept and found by size, QR labels and one
+  barcodes per material (bought by the pack, counted and used by the inch,
+  say), remnants kept and found by size, QR labels and one
   scanner for labels, travelers and barcodes, and a restock list. Purchase
   orders are placed, printed and received in part or whole at landed cost,
   with vendor returns, cost changes after delivery, and buying for a work

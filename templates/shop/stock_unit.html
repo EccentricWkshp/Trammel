@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Change stock unit · {{ material }}{% endblock %}
+{% block main_class %}page narrow{% endblock %}
+{% block content %}
+<p class="breadcrumb"><a href="{{ materials_home }}">Materials</a> · <a href="{{ material.get_absolute_url }}">{{ material }}</a></p>
+<h1>Change stock unit</h1>
+<p class="lede">{{ material.name }} is counted, and its cost is given, per {{ old_label }}. Count it in another unit from now on: everything counted in {{ old_label }} is converted, so nothing changes in amount or value.</p>
+<ul>
+  <li>Its cost, and its conversions to other units.</li>
+  <li>Stock on hand, lot by lot, with a “Stock unit changed” line in each lot's history. History from before reads in {{ old_label }}.</li>
+  <li>Restock levels, and planned materials or estimates that were in {{ old_label }}.</li>
+</ul>
+{% if locked %}<p class="muted small">{{ locked }}</p>{% endif %}
+
+<form method="get" class="filters" aria-label="Pick the new unit">
+  <label>Count it in
+    <select name="unit" required>
+      <option value="">—</option>
+      {% for dim, group in choices %}<optgroup label="{{ dim }}">{% for code, label in group %}<option value="{{ code }}"{% if code == new_unit %} selected{% endif %}>{{ label }}</option>{% endfor %}</optgroup>{% endfor %}
+    </select>
+  </label>
+  <button type="submit">{% if new_unit %}Change{% else %}Next{% endif %}</button>
+</form>
+
+{% if new_unit %}
+<form method="post" class="stack">
+  {% csrf_token %}
+  <input type="hidden" name="unit" value="{{ new_unit }}">
+  {% if fixed %}
+  <p>{{ old_quantity|floatformat:"-4" }} {{ old_label }} = {{ new_quantity|floatformat:"-4" }} {{ new_label }}.</p>
+  {% else %}
+  <fieldset>
+    <legend>How much {{ new_label }} is one {{ old_label }}?</legend>
+    <div class="filters">
+      <label><span class="visually-hidden">{{ old_label }}</span><input type="text" inputmode="decimal" name="old_quantity" value="{{ old_quantity }}" required size="8"> {{ old_label }}</label>
+      <span aria-hidden="true">=</span>
+      <label><span class="visually-hidden">{{ new_label }}</span><input type="text" inputmode="decimal" name="new_quantity" value="{{ new_quantity }}" required size="8"> {{ new_label }}</label>
+    </div>
+    <p class="muted small">For example 1 stick = 36 in, or 1 pack = 5 stick.</p>
+  </fieldset>
+  {% endif %}
+  <div class="actions">
+    <button type="submit" class="primary">Count it in {{ new_label }}</button>
+    <a href="{{ material.get_absolute_url }}">Cancel</a>
+  </div>
+</form>
+{% endif %}
+{% endblock %}
