@@ -77,8 +77,11 @@ class ApiKeyForm(forms.Form):
         min_value=1, max_value=3650, required=False, help_text="Leave blank for no expiry."
     )
 
-    def __init__(self, *args, held: frozenset[str], **kwargs):
+    def __init__(self, *args, held: frozenset[str], editing: bool = False, **kwargs):
         super().__init__(*args, **kwargs)
+        if editing:
+            # Its token and expiry stay as issued: a longer life is a new key.
+            del self.fields["expires_in_days"]
         self.fields["scopes"].choices = [
             (group, [(c, label) for c, label in perms if c in held])
             for group, perms in permission_choices()

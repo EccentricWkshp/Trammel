@@ -19,7 +19,7 @@ from trammel.core.middleware import client_ip
 from trammel.core.web import admin_required, permission_required
 
 from . import mfa, security, services
-from .forms import ApiKeyForm, LoginForm, ProfileForm, RoleForm, UserForm
+from .forms import ApiKeyForm, LoginForm, ProfileForm, RoleForm, UserForm, permission_choices
 from .models import ApiKey, MagicLink, Role, User
 
 # ---------------------------------------------------------------------------
@@ -329,6 +329,46 @@ def api_key_create(request):
                 after={"scopes": key.scopes, "expires_at": key.expires_at},
             )
     return render(request, "accounts/api_key_form.html", {"form": form, "token": token})
+
+
+@permission_required("accounts.api_keys")
+def api_key_edit(request, pk):
+    """Change a key's name and permissions without reissuing it: whatever uses it
+    keeps its token. Only its owner can, within what they hold."""
+    key = get_object_or_404(ApiKey, pk=pk, user=request.user, revoked_at__isnull=True)
+    held = access.permissions_of(request.actor)
+    # Permissions its owner has since lost aren't offered, so saving drops them;
+    # they did nothing, as a key's scope is cut to its owner's at use.
+    lost = [label for code, label in _permission_labels() if code in set(key.scopes) - held]
+    form = ApiKeyForm(
+        request.POST or None,
+        held=held,
+        editing=True,
+        initial={"name": key.name, "scopes": [s for s in key.scopes if s in held]},
+    )
+    if request.method == "POST" and form.is_valid():
+        before = {"name": key.name, "scopes": list(key.scopes)}
+        try:
+            key.change(form.cleaned_data["name"], form.cleaned_data["scopes"])
+        except ValidationError as exc:
+            form.add_error("scopes", exc)
+        else:
+            after = {"name": key.name, "scopes": key.scopes}
+            if after != before:
+                audit.record(
+                    "api_key.update",
+                    key,
+                    summary=f"Changed API key “{key.name}”",
+                    before=before,
+                    after=after,
+                )
+            messages.success(request, f"API key “{key.name}” saved.")
+            return redirect("accounts:profile")
+    return render(request, "accounts/api_key_form.html", {"form": form, "key": key, "lost": lost})
+
+
+def _permission_labels():
+    return [perm for _, perms in permission_choices() for perm in perms]
 
 
 @login_required

@@ -208,13 +208,17 @@ class ApiKey(models.Model):
     def _hash(secret: str) -> str:
         return hashlib.sha256(secret.encode()).hexdigest()
 
-    @classmethod
-    def issue(cls, user: User, name: str, scopes: list[str], expires_in_days: int | None = None):
-        """Create a key. Returns (key, token); the token is never retrievable again."""
+    @staticmethod
+    def _check_held(user: User, scopes) -> None:
         held = access.permissions_of(access.as_actor(user))
         excess = sorted(set(scopes) - held)
         if excess:
             raise ValidationError(f"You do not hold: {', '.join(excess)}")
+
+    @classmethod
+    def issue(cls, user: User, name: str, scopes: list[str], expires_in_days: int | None = None):
+        """Create a key. Returns (key, token); the token is never retrievable again."""
+        cls._check_held(user, scopes)
         lookup = secrets.token_hex(8)
         secret = secrets.token_urlsafe(32)
         key = cls.objects.create(
@@ -226,6 +230,17 @@ class ApiKey(models.Model):
             expires_at=now() + timedelta(days=expires_in_days) if expires_in_days else None,
         )
         return key, f"{cls.TOKEN_PREFIX}_{lookup}_{secret}"
+
+    def change(self, name: str, scopes: list[str]) -> None:
+        """Rename the key or change what it may do, keeping its token. As at issue,
+        it can't be given what its owner doesn't hold. Takes effect on its next
+        request, since the scope is read with the key each time."""
+        if self.revoked_at is not None:
+            raise ValidationError("A revoked key can't be changed.")
+        self._check_held(self.user, scopes)
+        self.name = name
+        self.scopes = sorted(set(scopes))
+        self.save(update_fields=["name", "scopes"])
 
     @classmethod
     def authenticate(cls, token: str) -> ApiKey | None:

@@ -16,6 +16,7 @@ urlpatterns = [
     path("profile/", views.profile, name="profile"),
     path("profile/password/", views.change_password, name="change_password"),
     path("profile/api-keys/new/", views.api_key_create, name="api_key_create"),
+    path("profile/api-keys/<uuid:pk>/edit/", views.api_key_edit, name="api_key_edit"),
     path("profile/api-keys/<uuid:pk>/revoke/", views.api_key_revoke, name="api_key_revoke"),
     path("users/", views.user_list, name="users"),
     path("users/new/", views.user_edit, name="user_create"),

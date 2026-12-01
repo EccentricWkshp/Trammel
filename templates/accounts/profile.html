@@ -38,7 +38,7 @@
         <td>{{ k.scopes|length }} permission{{ k.scopes|length|pluralize }}</td>
         <td>{{ k.last_used_at|dt|default:"Never" }}</td>
         <td>{% if k.revoked_at %}Revoked{% elif not k.is_usable %}Expired{% else %}Active{% if k.expires_at %} until {{ k.expires_at|d }}{% endif %}{% endif %}</td>
-        <td>{% if not k.revoked_at %}<form method="post" action="{% url 'accounts:api_key_revoke' k.pk %}" class="inline">{% csrf_token %}<button type="submit">Revoke</button></form>{% endif %}</td>
+        <td>{% if not k.revoked_at %}<a class="button" href="{% url 'accounts:api_key_edit' k.pk %}">Edit</a> <form method="post" action="{% url 'accounts:api_key_revoke' k.pk %}" class="inline">{% csrf_token %}<button type="submit">Revoke</button></form>{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>
