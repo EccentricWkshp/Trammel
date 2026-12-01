@@ -16,7 +16,10 @@ class QuotesConfig(ModuleConfig):
         url_prefix="quotes",
         api_router="trammel.quotes.api.router",
         seed="trammel.quotes.seed.seed",
-        attachable=(("quotes.Quote", "quotes.view"),),
+        attachable=(
+            ("quotes.Quote", "quotes.view"),
+            ("quotes.RoughEstimate", "quotes.view_rough_estimates"),
+        ),
         permissions=(
             Permission("quotes.view", "View quotes", read=True, portal=True),
             Permission(
@@ -33,9 +36,22 @@ class QuotesConfig(ModuleConfig):
             Permission("quotes.approve", "Record quote approval"),
             Permission("quotes.approve_change_orders", "Record change order approval"),
             Permission("quotes.manage_templates", "Edit quote templates and settings"),
+            Permission("quotes.view_rough_estimates", "View rough estimates", read=True),
+            Permission(
+                "quotes.rough_estimates",
+                "Make, edit, close and delete rough estimates, and turn them into quotes (with "
+                "permission to create jobs and quotes)",
+            ),
         ),
         menu=(
             MenuEntry("Quotes", "quotes:list", "quotes.view", "main", 30),
+            MenuEntry(
+                "Rough estimates",
+                "quotes:rough_estimates",
+                "quotes.view_rough_estimates",
+                "main",
+                5,
+            ),
             MenuEntry(
                 "Quote templates", "quotes:templates", "quotes.manage_templates", "admin", 29
             ),
@@ -43,6 +59,7 @@ class QuotesConfig(ModuleConfig):
         sequences=(
             SequenceDef("quote", "Quotes", "Q"),
             SequenceDef("change_order", "Change orders", "CO"),
+            SequenceDef("rough_estimate", "Rough estimates", "RE"),
         ),
         financial_models=("quotes.QuoteRevision",),
     )

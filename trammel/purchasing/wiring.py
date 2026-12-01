@@ -68,7 +68,7 @@ def material_vendors(request, material):
         {
             "items": items,
             "open_lines": open_lines,
-            "can_costs": access.has_perm(request.actor, "core.see_costs"),
+            "can_costs": access.sees_material_costs(request.actor),
         },
         order=20,
     )

@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% load trammel %}
+{% block title %}Turn {{ rough.number }} into a quote{% endblock %}
+{% block main_class %}page narrow{% endblock %}
+{% block content %}
+<p class="breadcrumb"><a href="{% url 'quotes:rough_estimates' %}">Rough estimates</a> · <a href="{{ rough.get_absolute_url }}">{{ rough }}</a></p>
+<h1>Turn {{ rough.number }} into a quote</h1>
+<p class="lede">This makes a job and its quote. Each line is estimated again at the quote's rates (today's shop rates), so the quote can differ from this estimate's {{ rough.total|money }}. Its files are attached to the job, and its notes become the quote's internal notes. The rough estimate is kept, linked to the quote.</p>
+<form method="post" class="stack" novalidate>
+  {% csrf_token %}
+  {% include "partials/form_body.html" %}
+  <div class="actions"><button type="submit" class="primary">Make job and quote</button> <a href="{{ rough.get_absolute_url }}">Cancel</a></div>
+</form>
+{% endblock %}

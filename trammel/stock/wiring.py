@@ -254,7 +254,7 @@ def material_stock(request, material):
         else [],
         "can_edit": can_edit and tracked,
         "can_manage": can_manage,
-        "can_costs": access.has_perm(request.actor, "core.see_costs"),
+        "can_costs": access.sees_stock_costs(request.actor),
         "unit_label": material.get_unit_display(),
         # 180 in is also 5 stick and 1 pack: read the way it's bought (0.11.4).
         "also": material.also_in(sum((x.qty_on_hand for x in lots), services.ZERO)) if lots else [],

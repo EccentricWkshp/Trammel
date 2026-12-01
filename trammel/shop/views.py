@@ -130,7 +130,7 @@ def material_detail(request, pk):
         **_archive_urls(request, "material", material),
         "material": material,
         "can_edit": can_edit,
-        "can_costs": access.has_perm(request.actor, "core.see_costs"),
+        "can_costs": access.sees_material_costs(request.actor),
         "unit_options": material.unit_choices(),
         "materials_home": hooks.materials_home(),
         **panels.tabbed(request, panels.for_object(request, material)),

@@ -93,7 +93,8 @@ class MaterialConversionOut(Schema):
 
 
 class MaterialOut(ModelSchema):
-    #: Null without permission to see costs (core.see_costs).
+    #: Null without permission to see material costs: costs and margins,
+    #: managing materials or managing stock (0.12.0).
     unit_cost: Decimal | None = None
     conversions: list[MaterialConversionOut] = []
     #: Before 0.11.4 only sheet goods had a size: `width`, `length` and
@@ -127,7 +128,7 @@ class MaterialOut(ModelSchema):
 
     @staticmethod
     def resolve_unit_cost(obj, context):
-        return obj.unit_cost if access.sees_costs(context) else None
+        return obj.unit_cost if access.sees_material_costs(context) else None
 
     @staticmethod
     def resolve_sheet_width(obj):
@@ -154,9 +155,15 @@ class MaterialIn(Schema):
     category: Material.Category = Material.Category.OTHER
     sku: str = ""
     vendor_id: UUID | None = None
+    #: `vendor`, as materials are listed, taken for `vendor_id` when that isn't
+    #: sent (0.12.0), so what's read can be sent back.
+    vendor: UUID | None = None
     url: str = ""
     unit: str = "each"
-    unit_cost: Decimal = Decimal("0")
+    #: Left out or null on an update, the cost it had (0.12.0): a key that can't
+    #: see costs reads it as null, and sending that back mustn't zero it. On a
+    #: new material, 0.
+    unit_cost: Decimal | None = None
     markup: Decimal | None = None
     #: One piece as it's bought (0.11.4). Each may be a number or text as the
     #: shop writes it ("1/8", "1-1/2 in", "3 mm"). The thickness is in the unit
@@ -220,22 +227,37 @@ def _upsert(request, model, pk, payload):
     if pk is None:
         access.require(request.actor, PERMS[model])
         if model is Material:
+            data = _vendor(data, payload.model_fields_set)
             data = _size(data, payload.model_fields_set)
+            if data.get("unit_cost") is None:
+                data["unit_cost"] = Decimal("0")
         obj = save_audited(model(**data))
     else:
         obj = access.get_or_404(request.actor, PERMS[model], model.objects.all(), pk=pk)
         if model is Material:
+            data = _vendor(data, payload.model_fields_set)
             data = _size(data, payload.model_fields_set, obj)
         before = audit.snapshot(obj)
         for field, value in data.items():
             # Added since: an older client that doesn't send it keeps it as it was.
             if field in KEEP_UNLESS_SENT and field not in payload.model_fields_set:
                 continue
+            if field in KEEP_UNLESS_GIVEN and value is None:
+                continue
             setattr(obj, field, value)
         obj = save_audited(obj, before=before)
     if later:
         _set_units(obj, later)
     return obj
+
+
+def _vendor(data: dict, sent: set) -> dict:
+    """`vendor` (as listed) for `vendor_id` when that isn't sent (0.12.0)."""
+    vendor = data.pop("vendor", None)
+    if "vendor" in sent and "vendor_id" not in sent:
+        data["vendor_id"] = vendor
+        sent.add("vendor_id")
+    return data
 
 
 #: The names before 0.11.4, and what they're called now.
@@ -311,7 +333,9 @@ def _set_units(material: Material, later: dict) -> None:
 
 
 #: Fields added after the API was in use (0.11.2: a material's K-factor).
-KEEP_UNLESS_SENT = {"k_factor"}
+KEEP_UNLESS_SENT = {"k_factor", "vendor_id"}
+#: Kept on an update when left out or sent as null (0.12.0).
+KEEP_UNLESS_GIVEN = {"unit_cost"}
 #: Material fields set once it is saved, and kept unless sent (0.11.4).
 LATER = ("conversions", "purchase_unit", "usage_unit")
 

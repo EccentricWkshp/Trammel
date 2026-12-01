@@ -23,7 +23,11 @@ class CoreConfig(ModuleConfig):
                 "core.manage_business", "Edit business profile, shop rates and document numbering"
             ),
             Permission("core.view_audit", "View the audit log", read=True),
-            Permission("core.see_costs", "See costs and margins", read=True),
+            Permission(
+                "core.see_costs",
+                "See all costs and margins: products, quotes, jobs, time, stock and materials",
+                read=True,
+            ),
         ),
         menu=(
             MenuEntry("Business", "core:business", "core.manage_business", "admin", 10),

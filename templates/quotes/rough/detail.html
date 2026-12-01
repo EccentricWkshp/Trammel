@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% load trammel files %}
+{% block title %}{{ rough }}{% endblock %}
+{% block content %}
+<header class="record-header">
+  <div class="record-title">
+    <p class="breadcrumb"><a href="{% url 'quotes:rough_estimates' %}">Rough estimates</a>{% if rough.who %} · {% if rough.customer %}<a href="{{ rough.customer.get_absolute_url }}">{{ rough.customer.name }}</a>{% else %}{{ rough.asked_by }}{% endif %}{% endif %}</p>
+    <h1>{{ rough.number }} · {{ rough.title }}</h1>
+    <p class="status-line"><span class="status status-{% if rough.state == 'quoted' %}completed{% elif rough.state == 'closed' %}cancelled{% else %}proposal{% endif %}">{{ rough.state_label }}</span>
+      {% if rough.quote %}<a href="{{ rough.quote.get_absolute_url }}">Quote {{ rough.quote.number }}</a>{% endif %}
+      {% if rough.close_note %}<span class="muted">{{ rough.close_note }}</span>{% endif %}</p>
+    <dl class="facts-inline">
+      <div><dt>Range</dt><dd><strong class="rough-range">{% if rough.total %}{{ low|money_whole }}–{{ high|money_whole }}{% else %}—{% endif %}</strong></dd></div>
+      <div><dt>Estimate</dt><dd>{{ rough.total|money }}</dd></div>
+      {% if rough.email %}<div><dt>Email</dt><dd>{{ rough.email }}</dd></div>{% endif %}
+      {% if rough.phone %}<div><dt>Phone</dt><dd>{{ rough.phone }}</dd></div>{% endif %}
+      <div><dt>Made</dt><dd>{{ rough.created_at|d }}{% if rough.created_by %} by {{ rough.created_by.display_name }}{% endif %}</dd></div>
+    </dl>
+  </div>
+  <div class="actions">
+    {% if can_quote %}<a class="button primary" href="{% url 'quotes:rough_quote' rough.pk %}">Turn into a quote…</a>{% endif %}
+    {% if can_edit %}<a class="button" href="{% url 'quotes:rough_edit' rough.pk %}">Edit</a>{% endif %}
+  </div>
+</header>
+
+<p class="muted">Before tax. The estimate less {{ rough.low_pct|floatformat:"-3" }}% to plus {{ rough.high_pct|floatformat:"-3" }}%, rounded{% if rough.minimum_charge %}, and never under the minimum charge of {{ rough.minimum_charge|money }}{% endif %}. At the shop rates when it was made: labor {{ rough.labor_rate|money }}/h, overhead {{ rough.overhead_rate|money }}/h, material markup {{ rough.material_markup|floatformat:"-3" }}%, consumables {{ rough.consumables_pct|floatformat:"-3" }}%.</p>
+
+{% if rough.notes %}<section class="card" aria-labelledby="notes-heading"><h2 id="notes-heading">Notes</h2><p class="prewrap">{{ rough.notes }}</p></section>{% endif %}
+
+<section aria-labelledby="lines-heading">
+  <h2 id="lines-heading">What it's made of</h2>
+  {% if can_edit %}
+  <div class="add-lines">
+    <span>Add:</span>
+    {% for e in estimators %}<a class="button" href="{% url 'quotes:rough_estimator' rough.pk e.key %}">Estimate: {{ e.name }}</a>{% endfor %}
+    <a class="button" href="{% url 'quotes:rough_amount' rough.pk %}">An amount</a>
+  </div>
+  {% endif %}
+  <div class="table-wrap">
+  <table class="lines">
+    <thead><tr><th scope="col">Description</th><th scope="col" class="num">Qty</th><th scope="col" class="num">Amount</th>{% if can_costs %}<th scope="col" class="num">Cost</th>{% endif %}{% if can_edit %}<th scope="col"><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
+    <tbody>
+    {% for line in lines %}
+      <tr>
+        <td>{{ line.description|linebreaksbr }}
+          {% if line.breakdown %}
+          <details><summary>Breakdown</summary>
+            <table class="breakdown">
+              {% for row in line.breakdown %}<tr><td>{{ row.label }}</td><td class="muted">{{ row.detail }}</td>{% if can_costs %}<td class="num">{{ row.cost|money }}</td>{% endif %}<td class="num">{{ row.price|money }}</td></tr>{% endfor %}
+            </table>
+          </details>
+          {% endif %}
+        </td>
+        <td class="num">{{ line.quantity|qty }}</td>
+        <td class="num">{{ line.line_total|money }}</td>
+        {% if can_costs %}<td class="num muted">{{ line.cost_total|money }}</td>{% endif %}
+        {% if can_edit %}
+        <td class="row-actions">
+          {% if line.is_amount %}<a href="{% url 'quotes:rough_amount' rough.pk line.pk %}">Edit</a>{% else %}<a href="{% url 'quotes:rough_estimator' rough.pk line.estimator line.pk %}">Edit</a>{% endif %}
+          <form method="post" action="{% url 'quotes:rough_line_delete' rough.pk line.pk %}" class="inline">{% csrf_token %}<button type="submit" class="linklike">Remove</button></form>
+        </td>
+        {% endif %}
+      </tr>
+    {% empty %}
+      <tr><td colspan="5" class="muted">Nothing priced yet.{% if can_edit %} Add an estimate, or an amount for a part there's nothing to estimate with.{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <table class="totals-table">
+    {% if rough.total != rough.lines_total %}
+    <tr><th scope="row">Lines</th><td class="num">{{ rough.lines_total|money }}</td></tr>
+    <tr><th scope="row">Raised to the minimum charge</th><td class="num">{{ rough.minimum_charge|money }}</td></tr>
+    {% endif %}
+    <tr><th scope="row">Estimate</th><td class="num"><strong>{{ rough.total|money }}</strong></td></tr>
+    {% if can_costs and rough.total %}<tr><th scope="row" class="muted">Cost</th><td class="num muted">{{ rough.cost_total|money }}</td></tr>{% endif %}
+  </table>
+</section>
+
+{% attachments rough "Files: a sketch, photo, drawing or design" %}
+
+{% if can_manage %}
+<section class="lifecycle" aria-label="Rough estimate actions">
+  {% if close_form %}
+  <form method="post" action="{% url 'quotes:rough_state' rough.pk 'close' %}" class="transition">{% csrf_token %}
+    <label for="{{ close_form.reason.id_for_label }}">Went no further:</label> {{ close_form.reason }}
+    <label for="{{ close_form.note.id_for_label }}" class="visually-hidden">Note</label>{{ close_form.note }}
+    <button type="submit">Close</button>
+  </form>
+  {% elif rough.state == "closed" %}
+  <form method="post" action="{% url 'quotes:rough_state' rough.pk 'reopen' %}">{% csrf_token %}<button type="submit">Reopen</button></form>
+  {% endif %}
+  {% if rough.state != "quoted" %}
+  <form method="post" action="{% url 'quotes:rough_state' rough.pk 'delete' %}" class="push-right">{% csrf_token %}<button type="submit" class="linklike">Delete rough estimate</button></form>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

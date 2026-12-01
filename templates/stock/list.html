@@ -16,7 +16,7 @@
   <a href="{% url 'stock:locations' %}">Locations</a>
   {% if can_manage %}<a href="{% url 'stock:settings' %}">Stock settings</a>{% endif %}
 </nav>
-{% if can_costs %}<p class="lede">Stock on hand is worth {{ total_value|money }} at the cost each lot came in at. <a href="{% url 'stock:valuation_csv' %}">Export valuation (CSV)</a></p>{% endif %}
+{% if can_value %}<p class="lede">Stock on hand is worth {{ total_value|money }} at the cost each lot came in at. <a href="{% url 'stock:valuation_csv' %}">Export valuation (CSV)</a></p>{% endif %}
 {% endif %}
 
 <form method="get" class="filters" role="search">
@@ -39,7 +39,7 @@
   <thead><tr>
     {% sort_th "name" "Material" %}{% sort_th "category" "Category" %}
     {% if can_costs %}{% sort_th "cost" "Cost" "num" %}{% endif %}
-    {% if can_stock %}{% sort_th "kept" "Kept in" %}{% sort_th "on_hand" "On hand" "num" %}{% sort_th "restock" "Restock at" "num" %}{% if can_costs %}{% sort_th "value" "Value" "num" %}{% endif %}{% endif %}
+    {% if can_stock %}{% sort_th "kept" "Kept in" %}{% sort_th "on_hand" "On hand" "num" %}{% sort_th "restock" "Restock at" "num" %}{% if can_value %}{% sort_th "value" "Value" "num" %}{% endif %}{% endif %}
   </tr></thead>
   <tbody>
   {% for m in page %}
@@ -53,9 +53,9 @@
         <td>{{ m.kept_in|default:"" }}</td>
         <td class="num">{{ m.on_hand|qty }} {{ m.get_unit_display }}{% if m.min_quantity is not None and m.on_hand <= m.min_quantity %} <span class="badge priority-high">low</span>{% endif %}</td>
         <td class="num">{% if m.min_quantity is not None %}{{ m.min_quantity|qty }}{% endif %}</td>
-        {% if can_costs %}<td class="num">{{ m.value|money }}</td>{% endif %}
+        {% if can_value %}<td class="num">{{ m.value|money }}</td>{% endif %}
         {% else %}
-        <td colspan="{% if can_costs %}4{% else %}3{% endif %}" class="muted small">Not tracked{% if can_manage %} · <a href="{% url 'stock:track' m.pk %}">Keep in stock</a>{% endif %}</td>
+        <td colspan="{% if can_value %}4{% else %}3{% endif %}" class="muted small">Not tracked{% if can_manage %} · <a href="{% url 'stock:track' m.pk %}">Keep in stock</a>{% endif %}</td>
         {% endif %}
       {% endif %}
     </tr>

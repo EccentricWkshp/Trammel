@@ -22,7 +22,10 @@ class ShopConfig(ModuleConfig):
         permissions=(
             Permission("shop.view", "View machines, materials and vendors", read=True),
             Permission("shop.manage_machines", "Add, edit, archive and delete machines"),
-            Permission("shop.manage_materials", "Add, edit, archive and delete materials"),
+            Permission(
+                "shop.manage_materials",
+                "Add, edit, archive and delete materials, and see what they cost",
+            ),
             Permission("shop.manage_vendors", "Add, edit, archive and delete vendors"),
         ),
         menu=(

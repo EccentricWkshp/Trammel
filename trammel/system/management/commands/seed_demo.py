@@ -92,7 +92,7 @@ class Command(BaseCommand):
         parser.add_argument("--yes", action="store_true", help="Do not ask for confirmation.")
         parser.add_argument(
             "--only",
-            choices=["schedule", "models", "portal"],
+            choices=["schedule", "models", "portal", "rough_estimates"],
             help="Add just this part (to an instance that already has demo data).",
         )
 
@@ -144,7 +144,88 @@ class Builder:
         self.direct_sale()
         self.schedule()
         self.models()
+        self.rough_estimates()
         self.portal()
+
+    # ------------------------------------------------------------------
+    def rough_estimates(self):
+        """Rough estimates (0.12.0): a walnut coffee table someone asked about, priced
+        roughly with the generic estimator and an amount for the finish; a rough
+        laser sign design from an existing customer; and one that went nowhere.
+        Adds to an instance already holding demo data (``--only rough_estimates``)."""
+        from trammel.customers.models import Customer
+        from trammel.quotes import rough as roughs
+        from trammel.quotes.estimators import ESTIMATORS
+        from trammel.quotes.models import RoughEstimate
+        from trammel.shop.models import Machine, Material
+
+        if RoughEstimate.objects.filter(title="Walnut coffee table").exists():
+            self.say("rough estimates already there")
+            return
+
+        def estimate(rough, key, **inputs):
+            form = ESTIMATORS[key].form_class()(inputs)
+            if not form.is_valid():
+                raise CommandError(f"Demo rough estimate {key}: {form.errors.as_text()}")
+            roughs.save_line(roughs.estimate_line(rough, key, form.cleaned_data))
+
+        laser = Machine.objects.filter(kind="laser", is_active=True).order_by("name").first()
+        walnut = Material.objects.get(name="Black walnut")
+        ply = Material.objects.get(name="Baltic birch plywood")
+
+        table = roughs.create_rough_estimate(
+            RoughEstimate(
+                title="Walnut coffee table",
+                asked_by="Marcus Webb",
+                phone="206-555-0187",
+                notes="About 48 x 24 in, 17 in high, solid walnut top and legs, simple aprons. "
+                "Saw a photo of one at a friend's. Wants it before the holidays.",
+            )
+        )
+        estimate(
+            table,
+            "generic",
+            description="Walnut coffee table, about 48 x 24 in",
+            quantity="1",
+            material=str(walnut.pk),
+            material_quantity="22",
+            material_unit="board_ft",
+            labor_hours="14",
+            setup_hours="1.5",
+        )
+        roughs.save_line(roughs.amount_line(table, "Finish: Danish oil and wax", D("90")))
+
+        sign = roughs.create_rough_estimate(
+            RoughEstimate(
+                title="Cabin sign, rough design",
+                customer=Customer.objects.filter(email__endswith=MARKER).order_by("name").first(),
+                notes="Sent a sketch: the cabin's name over pine trees, about 18 x 8 in. "
+                "Engraved and cut out, birch ply.",
+            )
+        )
+        if laser is not None:
+            estimate(
+                sign,
+                "laser",
+                description="Cabin sign, about 18 x 8 in",
+                quantity="1",
+                material=str(ply.pk),
+                area="144",
+                area_unit="sq_in",
+                waste_pct="20",
+                cut_minutes="9",
+                engrave_minutes="25",
+                machine=str(laser.pk),
+                labor_minutes="15",
+                setup_minutes="45",
+            )
+
+        shelf = roughs.create_rough_estimate(
+            RoughEstimate(title="Floating shelves, three", asked_by="Dana at the market")
+        )
+        roughs.save_line(roughs.amount_line(shelf, "Three oak shelves, 36 in", D("420")))
+        roughs.close(shelf, "too_expensive", "Found some at a big-box store.")
+        self.say("3 rough estimates: a walnut table, a laser sign and one that went nowhere")
 
     # ------------------------------------------------------------------
     MODELS_MARK = "Floating shelf brackets"

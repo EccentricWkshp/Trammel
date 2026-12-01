@@ -19,6 +19,11 @@ printing, laser work. Self-hosted: the data stays on the shop's own hardware.
   quotes carry a rush fee. Anything priced after
   a job is approved is a change order, with the same detail and optional
   amended terms and deposit.
+- **Rough estimates** — "about how much would it cost?" answered without a
+  customer, job or quote: priced with the same estimators at the shop's rates
+  and shown as a rounded range ($1,700–$2,500), with who asked, notes and their
+  sketch or design. Kept for the shop, never sent; turned into a job and quote
+  when the work goes further, or closed with the reason it didn't.
 - **Products** — a catalog of made, resold and service items, each with a
   routing (the steps it takes to make one, with machines and time) and a bill
   of materials, and a cost calculated from them unless set by hand.

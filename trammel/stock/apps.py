@@ -25,7 +25,11 @@ class StockConfig(ModuleConfig):
         permissions=(
             Permission("stock.view", "View stock and its history", read=True),
             Permission("stock.edit", "Receive, move, count and scrap stock"),
-            Permission("stock.manage", "Set up locations, tracking and stock settings"),
+            Permission(
+                "stock.manage",
+                "Set up locations, tracking and stock settings, and see what stock and "
+                "materials cost",
+            ),
         ),
         menu=(
             # The materials home: anyone who may see materials sees the list.

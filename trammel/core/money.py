@@ -109,6 +109,17 @@ def format_money(amount: Decimal | None, currency: str | None = None, locale: st
     return format_currency(amount, currency, locale=locale)
 
 
+def format_money_whole(amount: Decimal | None, locale: str = "en_US") -> str:
+    """An amount without its cents, as a rounded figure is written: $1,250."""
+    from babel.numbers import format_currency
+
+    if amount is None:
+        return ""
+    return format_currency(
+        amount, _instance_currency(), format="¤#,##0", currency_digits=False, locale=locale
+    )
+
+
 def _instance_currency() -> str:
     from .models import BusinessProfile
 

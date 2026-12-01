@@ -38,7 +38,7 @@ class ImportsConfig(ModuleConfig):
             ),
         ),
         menu=(
-            MenuEntry("Online orders", "imports:list", "imports.view", "main", 75),
+            MenuEntry("Online orders", "imports:list", "imports.view", "main", 53),
             MenuEntry("Online stores", "imports:settings", "imports.manage", "admin", 64),
         ),
     )

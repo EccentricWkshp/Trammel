@@ -88,17 +88,20 @@ def test_main_menu_follows_the_workflow(admin_client):
     page = admin_client.get("/").content.decode()
     nav = page[page.index('<nav class="mainnav"') : page.index("</nav>")]
     labels = re.findall(r'">([A-Z][a-z ]+)(?: <span|</a>)', nav)
+    # In the order the work goes (0.12.0): a rough estimate, the customer, the
+    # job, its quote, the work, the invoice; then what supports it.
     assert labels == [
+        "Rough estimates",
         "Customers",
         "Jobs",
         "Quotes",
         "Work orders",
         "Schedule",
         "Time",
+        "Invoices",
         "Stock",
         "Purchasing",
         "Products",
-        "Invoices",
         "Calendar",
         "Reports",
         "Shop floor",

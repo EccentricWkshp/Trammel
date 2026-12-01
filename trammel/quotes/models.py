@@ -6,7 +6,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.urls import reverse
 
@@ -20,6 +20,19 @@ ZERO = Decimal("0")
 
 class QuoteSettings(SingletonModel):
     validity_days = models.PositiveSmallIntegerField("quotes are valid for (days)", default=30)
+    #: A rough estimate's range (0.12.0): its estimate less and plus these.
+    rough_low_pct = PercentField(
+        "rough estimates: low end (% under)",
+        default=Decimal("10"),
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+        help_text="A rough estimate shows a range: the estimate less this percent…",
+    )
+    rough_high_pct = PercentField(
+        "rough estimates: high end (% over)",
+        default=Decimal("25"),
+        validators=[MinValueValidator(0), MaxValueValidator(500)],
+        help_text="…to the estimate plus this one, both rounded to friendly figures.",
+    )
 
     class Meta:
         verbose_name = "quote settings"
@@ -487,3 +500,137 @@ class Approval(AppendOnlyModel):
 
     def __str__(self) -> str:
         return f"Approval of {self.revision}"
+
+
+# ---------------------------------------------------------------------------
+# Rough estimates (FR-QUO-12, 0.12.0)
+# ---------------------------------------------------------------------------
+
+
+class RoughEstimate(BaseModel):
+    """A rough price for "about how much would this cost?": no customer, job or
+    quote needed. Priced by the same estimators at the shop's rates (copied when
+    it's made, as a quote revision copies them), and shown as a range. Internal:
+    nothing is sent. Turned into a quote when the work goes further, or closed
+    with the reason it went no further."""
+
+    class State(models.TextChoices):
+        OPEN = "open", "Open"
+        QUOTED = "quoted", "Quoted"
+        CLOSED = "closed", "Closed"
+
+    class CloseReason(models.TextChoices):
+        TOO_EXPENSIVE = "too_expensive", "Too expensive"
+        ELSEWHERE = "elsewhere", "Went elsewhere"
+        NO_REPLY = "no_reply", "No reply"
+        JUST_ASKING = "just_asking", "Just asking"
+        OTHER = "other", "Other"
+
+    number = models.CharField(max_length=32, unique=True, editable=False)
+    title = models.CharField(max_length=200, help_text="What they asked about.")
+    #: Who asked: an existing customer, or just their name and how to reach them.
+    customer = models.ForeignKey(
+        "customers.Customer",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="rough_estimates",
+        help_text="If they're already a customer. Otherwise give their name below.",
+    )
+    asked_by = models.CharField("who asked", max_length=200, blank=True)
+    email = models.EmailField(blank=True)
+    phone = models.CharField(max_length=40, blank=True)
+    notes = models.TextField(blank=True, help_text="What they described, and what it assumes.")
+    state = models.CharField(
+        max_length=8, choices=State.choices, default=State.OPEN, editable=False
+    )
+    #: Why it went no further, once closed.
+    close_reason = models.CharField(
+        max_length=16, choices=CloseReason.choices, blank=True, editable=False
+    )
+    close_note = models.CharField(max_length=300, blank=True, editable=False)
+    quote = models.ForeignKey(
+        Quote, null=True, blank=True, on_delete=models.PROTECT, related_name="+", editable=False
+    )
+    low_pct = PercentField(
+        "low end (% under)",
+        default=Decimal("10"),
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+    )
+    high_pct = PercentField(
+        "high end (% over)",
+        default=Decimal("25"),
+        validators=[MinValueValidator(0), MaxValueValidator(500)],
+    )
+    # The shop's rates when it was made (Rates.of reads these, as for a revision).
+    labor_rate = RateField(default=ZERO, editable=False)
+    overhead_rate = RateField(default=ZERO, editable=False)
+    material_markup = PercentField(default=ZERO, editable=False)
+    consumables_pct = PercentField(default=ZERO, editable=False)
+    minimum_charge = MoneyField(default=ZERO, editable=False)
+    #: The lines' total, then raised to the minimum charge (before tax).
+    lines_total = MoneyField(default=ZERO, editable=False)
+    total = MoneyField(default=ZERO, editable=False)
+    cost_total = MoneyField(default=ZERO, editable=False)
+
+    customer_scope_path = None  # internal: never in the portal
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "rough estimate"
+
+    def __str__(self) -> str:
+        return f"{self.number} {self.title}"
+
+    def get_absolute_url(self) -> str:
+        return reverse("quotes:rough_estimate", args=[self.pk])
+
+    @property
+    def who(self) -> str:
+        return self.customer.name if self.customer_id else self.asked_by
+
+    @property
+    def is_open(self) -> bool:
+        return self.state == self.State.OPEN
+
+    @property
+    def state_label(self) -> str:
+        """ "Closed: too expensive", say."""
+        label = self.get_state_display()
+        if self.state == self.State.CLOSED and self.close_reason:
+            label += f": {self.get_close_reason_display().lower()}"
+        return label
+
+    @property
+    def range(self) -> tuple[Decimal, Decimal]:
+        from .rough import range_of
+
+        return range_of(self)
+
+
+class RoughEstimateLine(models.Model):
+    """One priced piece of a rough estimate: an estimator's line, or a plain
+    amount ("finish, about $80") when there's nothing to estimate it with."""
+
+    id = models.UUIDField(primary_key=True, default=uuid7, editable=False)
+    rough = models.ForeignKey(RoughEstimate, on_delete=models.CASCADE, related_name="lines")
+    position = models.PositiveIntegerField(default=0)
+    #: Blank for a plain amount.
+    estimator = models.CharField(max_length=32, blank=True)
+    description = models.TextField()
+    quantity = models.DecimalField(max_digits=12, decimal_places=4, default=Decimal("1"))
+    line_total = MoneyField(default=ZERO)
+    cost_total = MoneyField(default=ZERO)
+    inputs = models.JSONField(default=dict, blank=True)
+    breakdown = models.JSONField(default=list, blank=True)
+    split = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        ordering = ["position", "id"]
+
+    def __str__(self) -> str:
+        return self.description[:60]
+
+    @property
+    def is_amount(self) -> bool:
+        return not self.estimator

@@ -153,13 +153,35 @@ def sees_costs(context_or_actor: Any) -> bool:
     Takes an actor, or an API schema's resolver context (the request's actor,
     an API key's scopes included), so every API output applies the same rule
     as the pages (SEC-03, 0.10.5)."""
+    return _holds_any(context_or_actor, ("core.see_costs",))
+
+
+#: Who sees one area's costs without seeing every cost (0.12.0): what a material
+#: costs, to whoever manages materials (they can set it) or stock; and what stock
+#: is worth (lots, moves, valuation), to whoever manages stock. Products, quotes,
+#: jobs and time still need costs and margins (core.see_costs).
+MATERIAL_COSTS = ("core.see_costs", "shop.manage_materials", "stock.manage")
+STOCK_COSTS = ("core.see_costs", "stock.manage")
+
+
+def sees_material_costs(context_or_actor: Any) -> bool:
+    """Whether a material's cost may be shown (the price list, cost per unit)."""
+    return _holds_any(context_or_actor, MATERIAL_COSTS)
+
+
+def sees_stock_costs(context_or_actor: Any) -> bool:
+    """Whether stock's costs and value may be shown: lots, moves, valuation."""
+    return _holds_any(context_or_actor, STOCK_COSTS)
+
+
+def _holds_any(context_or_actor: Any, codenames) -> bool:
     actor = context_or_actor
     if isinstance(context_or_actor, dict):
         request = context_or_actor.get("request")
         actor = getattr(request, "actor", None) if request is not None else None
     if actor is None:
         return False
-    return has_perm(actor, "core.see_costs")
+    return any(has_perm(actor, codename) for codename in codenames)
 
 
 def require(actor: Any, codename: str, obj: Model | None = None) -> None:

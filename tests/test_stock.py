@@ -352,6 +352,31 @@ def test_stock_viewer_sees_no_costs_and_cannot_act(client, screws):
 
 
 @pytest.mark.django_db
+def test_managing_stock_or_materials_shows_their_costs(client, screws):
+    """0.12.0: managing stock shows what stock and materials cost; managing
+    materials, what materials cost; neither needs every cost and margin."""
+    stock.receive(screws, quantity=D("10"), total_cost=D("1.00"))
+    lot = StockLot.objects.get()
+    manager = make_user(
+        "stock@example.com", "stock.view", "stock.edit", "stock.manage", "shop.view"
+    )
+    client.force_login(manager)
+    page = client.get("/stock/").content.decode()
+    assert "Export valuation" in page
+    assert ">Value<" in page and "$0.10" in page
+    assert client.get("/stock/valuation.csv").status_code == 200
+    assert "$1.00" in client.get(f"/stock/lots/{lot.pk}/").content.decode()
+    assert "<dt>Cost</dt>" in client.get(f"/shop/materials/{screws.pk}/").content.decode()
+
+    buyer = make_user("buyer@example.com", "stock.view", "shop.view", "shop.manage_materials")
+    client.force_login(buyer)
+    page = client.get("/stock/").content.decode()
+    assert "$0.10" in page and ">Value<" not in page and "Export valuation" not in page
+    assert client.get("/stock/valuation.csv").status_code == 404
+    assert "<dt>Cost</dt>" in client.get(f"/shop/materials/{screws.pk}/").content.decode()
+
+
+@pytest.mark.django_db
 def test_api_receive_lots_and_use_a_lot(client, admin, screws, shelf, wo):
     from trammel.accounts.models import ApiKey
     from trammel.core import access

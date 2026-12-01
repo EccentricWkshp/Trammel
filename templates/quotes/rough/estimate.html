@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% load trammel %}
+{% block title %}{{ estimator.name }}{% endblock %}
+{% block main_class %}page narrow{% endblock %}
+{% block content %}
+<p class="breadcrumb"><a href="{% url 'quotes:rough_estimates' %}">Rough estimates</a> · <a href="{{ rough.get_absolute_url }}">{{ rough }}</a></p>
+<h1>Estimate: {{ estimator.name }}</h1>
+<p class="lede">{{ estimator.description }} Rough figures are fine. Rates come from this rough estimate: labor {{ rough.labor_rate|money }}/h, overhead {{ rough.overhead_rate|money }}/h, material markup {{ rough.material_markup|floatformat:"-3" }}%, consumables {{ rough.consumables_pct|floatformat:"-3" }}%.</p>
+<form method="post" class="stack" novalidate>
+  {% csrf_token %}
+  {% include "partials/form_body.html" %}
+  {% if preview %}
+  <section class="callout" aria-labelledby="preview-heading">
+    <h2 id="preview-heading">{{ preview.description }}: {{ preview.line_total|money }}</h2>
+    <table class="breakdown">
+      <thead><tr><th scope="col">Component</th><th scope="col">Detail</th>{% if can_costs %}<th scope="col" class="num">Cost</th>{% endif %}<th scope="col" class="num">Price</th></tr></thead>
+      <tbody>{% for row in preview.breakdown %}<tr><td>{{ row.label }}</td><td class="muted">{{ row.detail }}</td>{% if can_costs %}<td class="num">{{ row.cost|money }}</td>{% endif %}<td class="num">{{ row.price|money }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </section>
+  {% endif %}
+  <div class="actions">
+    <button type="submit" name="preview" value="1">Calculate</button>
+    <button type="submit" name="add" value="1" class="primary">{% if line %}Save{% else %}Add to rough estimate{% endif %}</button>
+    <a href="{{ rough.get_absolute_url }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

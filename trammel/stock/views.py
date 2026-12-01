@@ -89,8 +89,10 @@ SORTS = sorting.Sorts(
 def _hidden_sorts(actor) -> set[str]:
     """Sorts by columns this person doesn't see on the stock list."""
     hide = set()
-    if not access.has_perm(actor, "core.see_costs"):
-        hide |= {"cost", "value"}
+    if not access.sees_material_costs(actor):
+        hide.add("cost")
+    if not access.sees_stock_costs(actor):
+        hide.add("value")
     if not access.has_perm(actor, "stock.view"):
         hide |= {"kept", "on_hand", "restock", "value"}
     return hide
@@ -136,9 +138,10 @@ def stock_list(request):
     qs, term, category, show = _filtered_materials(request)
     actor = request.actor
     can_stock = access.has_perm(actor, "stock.view")
-    can_costs = access.has_perm(actor, "core.see_costs")
+    can_costs = access.sees_material_costs(actor)
+    can_value = can_stock and access.sees_stock_costs(actor)
     total = None
-    if can_costs and can_stock:
+    if can_value:
         total = StockLot.objects.filter(item__tracked=True).aggregate(v=Sum("value_on_hand"))["v"]
     page = paginate(request, qs)
     query = urlencode({k: v for k, v in request.GET.items() if k != "page" and v})
@@ -156,6 +159,7 @@ def stock_list(request):
             "query": query,
             "can_stock": can_stock,
             "can_costs": can_costs,
+            "can_value": can_value,
             "total_value": total or Decimal("0"),
             "can_manage": access.has_perm(actor, "stock.manage"),
             "can_add_material": access.has_perm(actor, "shop.manage_materials"),
@@ -166,7 +170,7 @@ def stock_list(request):
 
 @permission_required("stock.view")
 def valuation_csv(request):
-    if not access.has_perm(request.actor, "core.see_costs"):
+    if not access.sees_stock_costs(request.actor):
         raise Http404
     audit.record("export", entity_type="stock.stocklot", summary="Exported stock valuation")
     lots = (
@@ -261,7 +265,7 @@ def _date(value):
 @permission_required("stock.view")
 def moves(request):
     qs, term, reason, start, end = _moves(request)
-    can_costs = access.has_perm(request.actor, "core.see_costs")
+    can_costs = access.sees_stock_costs(request.actor)
     if request.GET.get("format") == "csv":
         audit.record("export", entity_type="stock.stockmove", summary="Exported stock movements")
         header = ["date", "material", "lot", "location", "reason", "quantity", "unit", "note"]
@@ -340,7 +344,7 @@ def location_detail(request, pk):
             "lots": lots,
             "children": location.children.all(),
             "can_manage": access.has_perm(request.actor, "stock.manage"),
-            "can_costs": access.has_perm(request.actor, "core.see_costs"),
+            "can_costs": access.sees_stock_costs(request.actor),
         },
     )
 
@@ -405,7 +409,7 @@ def lot_detail(request, pk):
                 lot.moves.select_related("location", "user").order_by("created_at", "id")
             ),
             "can_edit": can_edit,
-            "can_costs": access.has_perm(request.actor, "core.see_costs"),
+            "can_costs": access.sees_stock_costs(request.actor),
             "locations": Location.objects.filter(is_active=True) if can_edit else [],
             "length_units": LENGTH_UNITS,
         },
@@ -697,7 +701,7 @@ def remnant_list(request):
         found = services.remnants(material)
     if request.GET.get("format") == "csv":
         audit.record("export", entity_type="stock.stocklot", summary="Exported remnants")
-        costs = access.has_perm(request.actor, "core.see_costs")
+        costs = access.sees_stock_costs(request.actor)
         header = ["material", "size", "lot", "location", "received", "cut"]
         header += ["value"] if costs else []
         return csv_response(
@@ -731,7 +735,7 @@ def remnant_list(request):
             "width": width,
             "unit": unit,
             "units": [u for u in services.AREA_OF if u != "linear_ft"],
-            "can_costs": access.has_perm(request.actor, "core.see_costs"),
+            "can_costs": access.sees_stock_costs(request.actor),
         },
     )
 
@@ -873,7 +877,7 @@ def valuation_report(request):
     if group not in dict(VALUATION_GROUPS):
         group = "material"
     rows, totals = services.valuation(as_of, group)
-    costs = access.has_perm(request.actor, "core.see_costs")
+    costs = access.sees_stock_costs(request.actor)
     if request.GET.get("format") == "csv":
         audit.record("export", entity_type="stock.stockmove", summary="Exported stock valuation")
         header = [group] + (["quantity", "unit"] if group == "material" else [])
@@ -907,7 +911,7 @@ def adjustments_report(request):
     start, end = _report_period(request)
     group = "material" if request.GET.get("group") == "material" else "reason"
     summary, detail, totals = services.adjustments(start, end, group)
-    costs = access.has_perm(request.actor, "core.see_costs")
+    costs = access.sees_stock_costs(request.actor)
     if request.GET.get("format") == "csv":
         audit.record("export", entity_type="stock.stockmove", summary="Exported stock adjustments")
         header = ["date", "material", "lot", "location", "reason", "quantity", "unit", "note"]

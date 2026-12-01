@@ -11,7 +11,15 @@ from trammel.core.money import MoneyInput
 from trammel.shop.models import Machine, Material
 from trammel.tax.models import TaxCategory
 
-from .models import ZERO, Approval, QuoteLine, QuoteRevision, QuoteSettings, QuoteTemplate
+from .models import (
+    ZERO,
+    Approval,
+    QuoteLine,
+    QuoteRevision,
+    QuoteSettings,
+    QuoteTemplate,
+    RoughEstimate,
+)
 
 DATE = forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d")
 
@@ -468,7 +476,7 @@ class QuoteTemplateForm(forms.ModelForm):
 class QuoteSettingsForm(forms.ModelForm):
     class Meta:
         model = QuoteSettings
-        fields = ["validity_days"]
+        fields = ["validity_days", "rough_low_pct", "rough_high_pct"]
 
 
 # ---------------------------------------------------------------------------
@@ -514,3 +522,82 @@ class QuoteWithNewJobForm(forms.Form):
         self.fields["customer"].queryset = Customer.objects.filter(
             is_placeholder=False, is_internal=False
         ).order_by("name")
+
+
+# ---------------------------------------------------------------------------
+# Rough estimates (FR-QUO-12)
+# ---------------------------------------------------------------------------
+
+
+def _customers():
+    from trammel.customers.models import Customer
+
+    return Customer.objects.filter(is_placeholder=False, is_internal=False).order_by("name")
+
+
+class RoughEstimateForm(forms.ModelForm):
+    class Meta:
+        model = RoughEstimate
+        fields = ["title", "customer", "asked_by", "email", "phone", "notes", "low_pct", "high_pct"]
+        widgets = {"notes": forms.Textarea(attrs={"rows": 3})}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["customer"].queryset = _customers()
+        self.fields["customer"].empty_label = "Not a customer (yet)"
+        self.fields["asked_by"].help_text = "Their name, when they aren't a customer."
+
+
+class AmountLineForm(forms.Form):
+    """A plain amount, for a part with nothing to estimate it by."""
+
+    description = forms.CharField(max_length=300, help_text="e.g. “Finish: oil and wax”.")
+    amount = MoneyInput(min_value=0, help_text="About what it adds.")
+
+
+class RoughQuoteForm(forms.Form):
+    """Turning a rough estimate into a job and its quote."""
+
+    title = forms.CharField(label="Job and quote title", max_length=200)
+    customer = forms.ModelChoiceField(
+        queryset=None,
+        required=False,
+        empty_label="Walk-in / not known yet",
+        help_text="A walk-in placeholder can be replaced with the real customer later.",
+    )
+    new_customer = forms.BooleanField(required=False)
+
+    def __init__(self, *args, rough: RoughEstimate, can_create_customer: bool, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["customer"].queryset = _customers()
+        if rough.asked_by and not rough.customer_id and can_create_customer:
+            who = ", ".join(p for p in (rough.asked_by, rough.email, rough.phone) if p)
+            self.fields["new_customer"].label = f"Make a new customer: {who}"
+            self.fields["new_customer"].initial = True
+            self.fields["customer"].help_text = "Used when a new customer isn't made."
+        else:
+            del self.fields["new_customer"]
+
+    def clean(self):
+        data = super().clean()
+        if data.get("new_customer") and data.get("customer"):
+            self.add_error("customer", "Pick a customer or make a new one, not both.")
+        return data
+
+
+class CloseRoughForm(forms.Form):
+    """Closing a rough estimate that went no further, and why."""
+
+    reason = forms.ChoiceField(choices=RoughEstimate.CloseReason.choices, label="Why")
+    note = forms.CharField(
+        max_length=300,
+        required=False,
+        label="Note (optional)",
+        widget=forms.TextInput(attrs={"placeholder": "Note (optional)"}),
+    )
+
+    def clean(self):
+        data = super().clean()
+        if data.get("reason") == RoughEstimate.CloseReason.OTHER and not data.get("note"):
+            self.add_error("note", "Say why.")
+        return data

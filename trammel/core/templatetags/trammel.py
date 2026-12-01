@@ -58,6 +58,14 @@ def money(amount):
 
 
 @register.filter
+def money_whole(amount):
+    """An amount without its cents: a rough estimate's range, say."""
+    from trammel.core.money import format_money_whole
+
+    return format_money_whole(amount)
+
+
+@register.filter
 def qty(value):
     """A quantity without padding zeros, grouped by thousands: 1200.5000 -> 1,200.5."""
     if value in (None, ""):

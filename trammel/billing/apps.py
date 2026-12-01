@@ -28,7 +28,7 @@ class BillingConfig(ModuleConfig):
             Permission("billing.manage_templates", "Edit invoice templates"),
         ),
         menu=(
-            MenuEntry("Invoices", "billing:list", "billing.view", "main", 70),
+            MenuEntry("Invoices", "billing:list", "billing.view", "main", 52),
             MenuEntry(
                 "Invoice templates", "billing:templates", "billing.manage_templates", "admin", 31
             ),

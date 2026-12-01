@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}{% if rough %}Edit {{ rough.number }}{% else %}New rough estimate{% endif %}{% endblock %}
+{% block main_class %}page narrow{% endblock %}
+{% block content %}
+<p class="breadcrumb"><a href="{% url 'quotes:rough_estimates' %}">Rough estimates</a>{% if rough %} · <a href="{{ rough.get_absolute_url }}">{{ rough.number }}</a>{% endif %}</p>
+<h1>{% if rough %}Edit {{ rough.number }}{% else %}New rough estimate{% endif %}</h1>
+{% if not rough %}<p class="lede">What they asked about, and who asked. All that's needed is a title; price it on the next page.</p>{% endif %}
+<form method="post" class="stack" novalidate>
+  {% csrf_token %}
+  {% include "partials/form_body.html" %}
+  <div class="actions"><button type="submit" class="primary">{% if rough %}Save{% else %}Make rough estimate{% endif %}</button> <a href="{% if rough %}{{ rough.get_absolute_url }}{% else %}{% url 'quotes:rough_estimates' %}{% endif %}">Cancel</a></div>
+</form>
+{% endblock %}
