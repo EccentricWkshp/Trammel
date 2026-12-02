@@ -11,6 +11,7 @@ from decimal import Decimal
 import pytest
 from django.core.exceptions import ValidationError
 from django.test import Client
+from django.utils import timezone
 
 from tests.conftest import make_user
 from trammel.customers.models import Customer
@@ -158,9 +159,10 @@ def test_history_reads_in_the_unit_of_its_day(strip, admin_client):
 
 @pytest.mark.django_db
 def test_valuation_before_the_change_is_shown_in_todays_unit(strip):
-    yesterday = dt.date.today() - dt.timedelta(days=1)
+    # The shop's today, not the computer's: they differ in the evening, west of UTC.
+    yesterday = timezone.localdate() - dt.timedelta(days=1)
     change_stock_unit(strip, "in", old_quantity=1, new_quantity=36)
-    [row] = stock.valuation(dt.date.today())[0]
+    [row] = stock.valuation(timezone.localdate())[0]
     assert row["quantity"] == D("180") and row["key"][1] == "in"
     assert stock.valuation(yesterday)[0] == []  # nothing was on hand yet
 

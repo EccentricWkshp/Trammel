@@ -259,6 +259,8 @@ class Builder:
                 "thickness": D("0.187"),
                 "thickness_unit": "in",
                 "k_factor": D("0.36"),
+                "density": D("0.284"),
+                "density_unit": "lb_in3",
                 "unit": "sheet",
                 "unit_cost": D("96.00"),
                 "width": D("48"),
@@ -662,6 +664,9 @@ class Builder:
             markup_pct=D("400"),
         )
         machine("SawStop table saw", "saw", "15")
+        # Metal fabrication (0.12.1): a brake and a welder.
+        machine("Box and pan brake, 48 in", "brake", "35")
+        machine("MIG welder", "welder", "40")
 
         def vendor(name, **kw):
             return Vendor.objects.get_or_create(name=name, defaults=kw)[0]
@@ -741,7 +746,8 @@ class Builder:
             "Wood screws #8 x 1-1/4", category="hardware", unit="each", unit_cost=D("0.06")
         )
         material("Danish oil", category="finish", unit="l", unit_cost=D("38.00"))
-        self.say("4 machines and 7 materials")
+        material("Powder coat, black", category="finish", unit="sq_ft", unit_cost=D("1.25"))
+        self.say("6 machines and 8 materials")
 
     def stock(self):
         """Locations, tracked materials and what is on hand, so jobs draw from stock."""

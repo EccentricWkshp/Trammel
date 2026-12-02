@@ -47,6 +47,20 @@ LENGTH_UNITS = [
     if u.dimension == "length" and u.code != "linear_ft"
 ]
 
+#: Densities (0.12.1), each as its exact factor to g/cm³.
+DENSITY_UNITS = {
+    "lb_in3": ("lb/in³", Fraction(Decimal("453.59237")) / Fraction(Decimal("16.387064"))),
+    "g_cm3": ("g/cm³", Fraction(1)),
+    "lb_ft3": ("lb/ft³", Fraction(Decimal("453.59237")) / Fraction(Decimal("28316.846592"))),
+    "kg_m3": ("kg/m³", Fraction(1, 1000)),
+}
+DENSITY_CHOICES = [(code, label) for code, (label, _) in DENSITY_UNITS.items()]
+#: Common metals, for the form's help.
+DENSITY_HINT = (
+    "Steel 0.284 lb/in³ (7.85 g/cm³), stainless 0.289 (8.0), aluminum 0.098 (2.70), "
+    "brass 0.307 (8.5), copper 0.323 (8.96)."
+)
+
 
 def default_dimension_unit() -> str:
     """The unit a size is in when none is said: the shop's units."""
@@ -126,6 +140,7 @@ class Machine(BaseModel):
         SAW = "saw", "Saw"
         WELDER = "welder", "Welder"
         PLASMA = "plasma", "Plasma cutter"
+        BRAKE = "brake", "Brake (press, box and pan, or hand)"
         OTHER = "other", "Other"
 
     name = models.CharField(max_length=100, unique=True)
@@ -364,6 +379,14 @@ class Material(BaseModel):
     dimension_unit = models.CharField(
         "width and length in", max_length=12, blank=True, choices=LENGTH_UNITS
     )
+    #: What it weighs for its size (0.12.1): with its thickness, a blank's
+    #: weight, and an area or length priced for a material bought by weight.
+    density = models.DecimalField(
+        max_digits=12, decimal_places=6, null=True, blank=True, help_text=DENSITY_HINT
+    )
+    density_unit = models.CharField(
+        max_length=8, blank=True, choices=DENSITY_CHOICES, default="lb_in3"
+    )
     # Sheet metal (0.11.2): where the neutral line sits in a bend, as a share
     # of the thickness, for laying out flat patterns of parts this thickness.
     k_factor = models.DecimalField(
@@ -488,6 +511,68 @@ class Material(BaseModel):
             return None
         return float(units.canonical(self.thickness, self.thickness_unit))
 
+    @property
+    def density_g_cm3(self) -> Fraction | None:
+        if not (self.density and self.density_unit in DENSITY_UNITS):
+            return None
+        return Fraction(self.density) * DENSITY_UNITS[self.density_unit][1]
+
+    @property
+    def density_label(self) -> str:
+        if not self.density_g_cm3:
+            return ""
+        return f"{trim_decimal(self.density)} {DENSITY_UNITS[self.density_unit][0]}"
+
+    def _grams_in(self, unit: str) -> Fraction | None:
+        """What one `unit` of it weighs, in grams, from its density and size, or
+        None: a volume from its density; an area with its thickness; a length
+        with its width and thickness; one of its own count unit (a sheet, a
+        stick) from its whole size."""
+        density = self.density_g_cm3
+        if density is None:
+            return None
+        u = units.get(unit)
+        per_mm3 = density / 1000  # g/mm³
+        if u.dimension == "mass":
+            return u.factor
+        if u.dimension == "volume":
+            return u.factor * density  # ml are cm³
+        thickness = (
+            Fraction(units.canonical(self.thickness, self.thickness_unit))
+            if self.thickness and self.thickness_unit
+            else None
+        )
+        width = (
+            Fraction(units.canonical(self.width, self.dimension_unit))
+            if self.width and self.dimension_unit
+            else None
+        )
+        if u.dimension == "area" and thickness:
+            return u.factor * thickness * per_mm3
+        if u.dimension == "length" and thickness and width:
+            return u.factor * width * thickness * per_mm3
+        if unit == self.unit and u.dimension == "count" and thickness and self.sheet_area_sq_mm:
+            return Fraction(self.sheet_area_sq_mm) * thickness * per_mm3
+        return None
+
+    def _weight_route(self, unit: str) -> Fraction | None:
+        """Stock units in one `unit` through what each weighs (0.12.1), when one
+        side is a weight: an area of steel bought by the pound, say."""
+        if "mass" not in (units.get(unit).dimension, units.get(self.unit).dimension):
+            return None
+        mine, theirs = self._grams_in(self.unit), self._grams_in(unit)
+        if not mine or not theirs:
+            return None
+        return theirs / mine
+
+    def weight_of(self, value, unit: str, to: str = "lb") -> Decimal | None:
+        """What `value` `unit` of it weighs, in `to`, or None when its density
+        and size can't say."""
+        grams = self._grams_in(unit)
+        if grams is None:
+            return None
+        return units.to_decimal(Fraction(Decimal(value)) * grams / units.get(to).factor)
+
     def _size_route(self, unit: str) -> Fraction | None:
         """Stock units in one `unit` through its size, or None: counted in sheets
         (or each), an area through width × length and a length through its
@@ -513,6 +598,10 @@ class Material(BaseModel):
             self.thickness_unit = ""
         elif not self.thickness_unit:
             raise ValidationError({"thickness": "Say what unit its thickness is in."})
+        if self.density is not None and self.density <= 0:
+            raise ValidationError({"density": "Give a density more than zero, or leave it blank."})
+        if self.density is not None and self.density_unit not in DENSITY_UNITS:
+            raise ValidationError({"density_unit": "Say what unit its density is in."})
         if self.width is None and self.length is None:
             self.dimension_unit = ""
         elif not self.dimension_unit:
@@ -658,6 +747,9 @@ class Material(BaseModel):
         through_size = self._size_route(unit)
         if through_size is not None:
             return through_size
+        through_weight = self._weight_route(unit)
+        if through_weight is not None:
+            return through_weight
         raise units.IncompatibleUnits(
             f"{self} is counted in {units.get(self.unit).label}; "
             f"there is no conversion from {u.label}."

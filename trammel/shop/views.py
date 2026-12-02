@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from decimal import Decimal
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
@@ -131,6 +133,8 @@ def material_detail(request, pk):
         "material": material,
         "can_edit": can_edit,
         "can_costs": access.sees_material_costs(request.actor),
+        # What one sheet or stick weighs, from its size and density (0.12.1).
+        "piece_weight": _piece_weight(material),
         "unit_options": material.unit_choices(),
         "materials_home": hooks.materials_home(),
         **panels.tabbed(request, panels.for_object(request, material)),
@@ -139,6 +143,13 @@ def material_detail(request, pk):
         context["conversion_form"] = MaterialUnitForm(material=material)
         context["barcode_form"] = MaterialBarcodeForm(material=material)
     return render(request, "shop/material_detail.html", context)
+
+
+def _piece_weight(material):
+    if not material.unit_is_count:
+        return None
+    weight = material.weight_of(1, material.unit)
+    return weight.quantize(Decimal("0.01")) if weight is not None else None
 
 
 def _material_tab(material) -> str:

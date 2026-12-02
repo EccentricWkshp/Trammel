@@ -121,6 +121,8 @@ class MaterialOut(ModelSchema):
             "width",
             "length",
             "dimension_unit",
+            "density",
+            "density_unit",
             "k_factor",
             "is_active",
             "notes",
@@ -181,6 +183,10 @@ class MaterialIn(Schema):
     sheet_width: Decimal | None = None
     sheet_length: Decimal | None = None
     sheet_dimension_unit: str = ""
+    #: What it weighs for its size (0.12.1), in `density_unit`: lb_in3, g_cm3,
+    #: lb_ft3 or kg_m3. Left out on an update, kept.
+    density: Decimal | None = Field(default=None, gt=0)
+    density_unit: str = "lb_in3"
     #: Sheet metal: where the neutral line sits in a bend (0 to 1), for flat
     #: patterns of parts this thickness (0.11.2). Left out, it's kept.
     k_factor: Decimal | None = Field(default=None, ge=0, le=1)
@@ -333,7 +339,7 @@ def _set_units(material: Material, later: dict) -> None:
 
 
 #: Fields added after the API was in use (0.11.2: a material's K-factor).
-KEEP_UNLESS_SENT = {"k_factor", "vendor_id"}
+KEEP_UNLESS_SENT = {"k_factor", "vendor_id", "density", "density_unit"}
 #: Kept on an update when left out or sent as null (0.12.0).
 KEEP_UNLESS_GIVEN = {"unit_cost"}
 #: Material fields set once it is saved, and kept unless sent (0.11.4).

@@ -40,6 +40,10 @@ class Blob(models.Model):
     #: A sheet metal part's flat pattern (unfold.py, 0.11.2), gzipped JSON
     #: under the media root, laid out for a K-factor on demand (flat.py).
     flat = models.CharField(max_length=200, blank=True)
+    #: A flat DXF drawing's measurements for cutting (drawing.py, 0.12.1): cut
+    #: length, pierces, outlines, area and size in mm, or {"error": …}. Made
+    #: the first time an estimate asks.
+    drawing = models.JSONField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
 
     def __str__(self) -> str:

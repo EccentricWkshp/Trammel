@@ -30,8 +30,8 @@ from trammel.core.web import document_response, document_view, paginate, permiss
 from trammel.jobs import services as jobs
 from trammel.jobs.models import TERMINAL, Job
 
-from . import services
-from .estimators import ESTIMATORS
+from . import from_files, services
+from .estimators import ESTIMATORS, is_offered, offered
 from .forms import (
     LINE_FORMS,
     ApprovalForm,
@@ -217,7 +217,7 @@ def revision_detail(request, pk):
                 (k, QuoteLine.Kind(k).label) for k in LINE_FORMS if k != QuoteLine.Kind.RUSH
             ],
             "rush_line": next((x for x in lines if x.kind == QuoteLine.Kind.RUSH), None),
-            "estimators": ESTIMATORS.values(),
+            "estimators": offered(),
             "can_send": revision.is_draft and access.has_perm(actor, "quotes.edit", revision),
             "can_approve": revision.status == Status.SENT
             and access.has_perm(actor, services.approve_permission(quote), revision),
@@ -432,8 +432,12 @@ def estimate(request, pk, key, line_pk=None):
     if estimator is None:
         raise Http404
     line = revision.lines.filter(pk=line_pk).first() if line_pk else None
+    if line is None and not is_offered(key):
+        raise Http404  # turned off in Quote settings; its old lines still edit
     form_class = estimator.form_class()
-    initial = line.inputs if line else None
+    # Filled in from a file on the quote or its job, when one's chosen (0.12.1).
+    picked = from_files.offer(request, estimator, revision.quote.job, revision.quote)
+    initial = picked.initial or (line.inputs if line else None)
     form = form_class(request.POST or None, initial=initial)
     price_form = ManualPriceFields(
         request.POST or None, initial=ManualPriceFields.manual_initial(line)
@@ -462,6 +466,7 @@ def estimate(request, pk, key, line_pk=None):
             "revision": revision,
             "preview": preview,
             "can_costs": access.has_perm(request.actor, "core.see_costs"),
+            "from_file": picked,
         },
     )
 

@@ -31,6 +31,7 @@
       <dl class="facts">
         <dt>Markup</dt><dd>{% if material.markup is not None %}{{ material.markup|floatformat:"-3" }}%{% else %}<span class="muted">Default markup on materials</span>{% endif %}</dd>
         {% if material.size_label %}<dt>Size</dt><dd>{{ material.size_label }}{% if material.length and material.unit_is_count %} <span class="muted small">one {{ material.get_unit_display }}</span>{% endif %}</dd>{% endif %}
+        {% if material.density_label %}<dt>Density</dt><dd>{{ material.density_label }}{% if piece_weight %} <span class="muted small">one {{ material.get_unit_display }} weighs {{ piece_weight|qty }} lb</span>{% endif %}</dd>{% endif %}
         {% if material.k_factor is not None %}<dt>K-factor</dt><dd>{{ material.k_factor|qty }} <span class="muted small">for flat patterns of sheet metal parts this thickness</span></dd>{% endif %}
       </dl>
       {% if material.url %}<p><a href="{{ material.url }}" target="_blank" rel="noopener noreferrer">Open the product page</a></p>{% endif %}

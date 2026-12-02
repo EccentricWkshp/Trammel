@@ -173,5 +173,9 @@ PRESETS: dict[str, dict] = {
         "wear_parts": [("Contact tips and liners", 20, 20)],
         "hints": {"power_kw": "5", "lifespan_hours": "15000", "consumables_per_hour": "6"},
     },
+    "brake": {
+        "wear_parts": [("Punches and dies (regrind)", 400, 2000)],
+        "hints": {"power_kw": "4", "lifespan_hours": "30000", "consumables_per_hour": "0.50"},
+    },
     "other": {"wear_parts": [], "hints": {}},
 }

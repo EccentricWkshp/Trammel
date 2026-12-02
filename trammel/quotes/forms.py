@@ -474,9 +474,37 @@ class QuoteTemplateForm(forms.ModelForm):
 
 
 class QuoteSettingsForm(forms.ModelForm):
+    estimators = forms.MultipleChoiceField(
+        label="Estimators this shop uses",
+        required=False,
+        widget=forms.CheckboxSelectMultiple,
+        help_text="Unchecked ones aren't offered on quotes or rough estimates. Lines already "
+        "made with one still show, edit and turn into quotes. The generic estimator is "
+        "always offered.",
+    )
+
     class Meta:
         model = QuoteSettings
-        fields = ["validity_days", "rough_low_pct", "rough_high_pct"]
+        fields = ["validity_days", "rough_low_pct", "rough_high_pct", "weld_pricing"]
+
+    def __init__(self, *args, **kwargs):
+        from .estimators import ALWAYS, ESTIMATORS
+
+        super().__init__(*args, **kwargs)
+        self._choosable = [k for k in ESTIMATORS if k != ALWAYS]
+        field = self.fields["estimators"]
+        field.choices = [(k, ESTIMATORS[k].name) for k in self._choosable]
+        off = set(self.instance.estimators_off or ())
+        field.initial = [k for k in self._choosable if k not in off]
+        # Shown first: what the shop does decides what the rest is for.
+        self.order_fields(["estimators", *self.Meta.fields])
+
+    def save(self, commit=True):
+        on = set(self.cleaned_data.get("estimators") or ())
+        # Keys no longer built in stay as they were; the rest follow the boxes.
+        kept = [k for k in self.instance.estimators_off or () if k not in self._choosable]
+        self.instance.estimators_off = kept + [k for k in self._choosable if k not in on]
+        return super().save(commit)
 
 
 # ---------------------------------------------------------------------------

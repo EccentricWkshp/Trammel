@@ -12,7 +12,7 @@ from trammel.core import access
 from trammel.jobs.models import Job
 
 from . import services
-from .estimators import ESTIMATORS
+from .estimators import ESTIMATORS, is_offered, offered
 from .forms import LINE_FORMS
 from .models import QuoteLine, QuoteRevision
 
@@ -216,8 +216,9 @@ def add_line(request, revision_id: UUID, payload: QuoteLineIn):
 def add_estimate(request, revision_id: UUID, payload: EstimateIn):
     revision = _rev(request, "quotes.edit", revision_id)
     estimator = ESTIMATORS.get(payload.estimator)
-    if estimator is None:
-        raise ValidationError({"estimator": [f"One of: {', '.join(ESTIMATORS)}"]})
+    if estimator is None or not is_offered(payload.estimator):
+        keys = ", ".join(e.key for e in offered())
+        raise ValidationError({"estimator": [f"One this shop uses: {keys}"]})
     form = estimator.form_class()(payload.inputs)
     if not form.is_valid():
         raise _form_errors(form)

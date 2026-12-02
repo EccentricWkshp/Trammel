@@ -1,0 +1,21 @@
+{% if from_file.files %}
+<section class="card from-file" aria-labelledby="from-file-heading">
+  <h2 id="from-file-heading">From a file</h2>
+  <form method="get" class="filters">
+    <label>File
+      <select name="file">
+        {% for d in from_file.files %}<option value="{{ d.pk }}"{% if from_file.takeoff and from_file.takeoff.document.pk == d.pk %} selected{% endif %}>{{ d.title }}</option>{% endfor %}
+      </select>
+    </label>
+    <button type="submit">Fill in</button>
+  </form>
+  {% if from_file.problem %}
+  <p class="notice">{{ from_file.problem }}</p>
+  {% elif from_file.initial %}
+  <p>Filled in from <strong>{{ from_file.takeoff.label }}</strong>: {{ from_file.takeoff.summary }}. Check each number, and change any.</p>
+  {% for note in from_file.takeoff.notes %}<p class="muted small">{{ note }}</p>{% endfor %}
+  {% else %}
+  <p class="muted small">A sheet metal part's flat pattern, a DXF or a 3D model fills the form in. Every number stays yours to change.</p>
+  {% endif %}
+</section>
+{% endif %}

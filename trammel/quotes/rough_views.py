@@ -11,8 +11,9 @@ from django.views.decorators.http import require_POST
 from trammel.core import access, audit, sorting
 from trammel.core.web import paginate, permission_required
 
+from . import from_files
 from . import rough as service
-from .estimators import ESTIMATORS
+from .estimators import ESTIMATORS, is_offered, offered
 from .forms import AmountLineForm, CloseRoughForm, RoughEstimateForm, RoughQuoteForm
 from .models import RoughEstimate, RoughEstimateLine
 
@@ -130,7 +131,7 @@ def rough_detail(request, pk):
             "lines": rough.lines.all(),
             "low": low,
             "high": high,
-            "estimators": ESTIMATORS.values(),
+            "estimators": offered(),
             "can_edit": can_edit,
             "can_manage": can_manage,
             "can_quote": can_edit
@@ -149,7 +150,12 @@ def rough_estimator(request, pk, key, line_pk=None):
     if estimator is None:
         raise Http404
     line = get_object_or_404(rough.lines, pk=line_pk) if line_pk else None
-    form = estimator.form_class()(request.POST or None, initial=line.inputs if line else None)
+    if line is None and not is_offered(key):
+        raise Http404  # turned off in Quote settings; its old lines still edit
+    # Filled in from one of its files, when one's chosen (0.12.1).
+    picked = from_files.offer(request, estimator, rough)
+    initial = picked.initial or (line.inputs if line else None)
+    form = estimator.form_class()(request.POST or None, initial=initial)
     preview = None
     if request.method == "POST" and form.is_valid():
         built = service.estimate_line(rough, key, form.cleaned_data)
@@ -171,6 +177,7 @@ def rough_estimator(request, pk, key, line_pk=None):
             "line": line,
             "preview": preview,
             "can_costs": access.has_perm(request.actor, "core.see_costs"),
+            "from_file": picked,
         },
     )
 

@@ -33,6 +33,19 @@ class QuoteSettings(SingletonModel):
         validators=[MinValueValidator(0), MaxValueValidator(500)],
         help_text="…to the estimate plus this one, both rounded to friendly figures.",
     )
+    #: How the metal fabrication estimator prices welds unless told (0.12.1).
+    weld_pricing = models.CharField(
+        "price welds by",
+        max_length=8,
+        choices=[("time", "Time: labor and the welder's rate"), ("length", "A price per inch")],
+        default="time",
+        help_text="How the metal fabrication estimator starts: by the time a weld takes, "
+        "charged as labor plus the welder's machine rate, or by its length. Each estimate "
+        "can say otherwise.",
+    )
+    #: Estimator keys this shop doesn't use (0.12.1): not offered on quotes or
+    #: rough estimates. Kept as those turned off, so a new estimator starts on.
+    estimators_off = models.JSONField(default=list, blank=True)
 
     class Meta:
         verbose_name = "quote settings"

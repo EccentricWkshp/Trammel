@@ -143,6 +143,8 @@ class MaterialForm(forms.ModelForm):
             "width",
             "length",
             "dimension_unit",
+            "density",
+            "density_unit",
             "k_factor",
             "vendor",
             "sku",
