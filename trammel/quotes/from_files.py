@@ -34,7 +34,7 @@ def offer(request, estimator, *targets) -> FromFile:
     from trammel.files import takeoff
     from trammel.shop.models import default_dimension_unit
 
-    out.files = takeoff.candidates(*targets)
+    out.files = takeoff.candidates(*targets, reads=estimator.reads)
     chosen = request.GET.get("file")
     if not chosen or request.method == "POST":
         return out
@@ -43,7 +43,7 @@ def offer(request, estimator, *targets) -> FromFile:
         return out
     t = takeoff.take(document, default_dimension_unit())
     out.takeoff = t
-    if t is None or (t.notes and not t.blank and not t.surface):
+    if t is None or not t.measured:
         out.problem = t.notes[0] if t and t.notes else "This file gave nothing to measure."
         return out
     values = estimator.from_file(t)

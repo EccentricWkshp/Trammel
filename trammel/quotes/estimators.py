@@ -20,6 +20,7 @@ Adding an estimator means a subclass here and an entry in `ESTIMATORS`.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from decimal import Decimal
 
@@ -263,6 +264,9 @@ class Estimator:
     def estimate(self, data: dict, rates: Rates) -> Result:
         raise NotImplementedError
 
+    #: What it can take from a file (files/takeoff.py SOURCES): offered only those.
+    reads = frozenset({"flat", "dxf", "model"})
+
     def from_file(self, takeoff) -> dict:
         """Form values from a file's takeoff (files/takeoff.py, 0.12.1), or {}
         when this estimator takes nothing from files."""
@@ -289,7 +293,7 @@ class Estimator:
 class GenericEstimator(Estimator):
     key = "generic"
     name = "Generic (materials + labor + machine time)"
-    description = "For woodworking, metal fabrication and anything without its own estimator."
+    description = "For woodworking and anything without its own estimator."
 
     def form_class(self):
         class GenericForm(forms.Form):
@@ -331,38 +335,142 @@ class GenericEstimator(Estimator):
 
 
 class PrintEstimator(Estimator):
+    """A 3D print: its filament and hours as the slicer gives them, shared among
+    the pieces a print makes; or, before it's sliced, its model's volume
+    weighed by the filament's density and printed at the shop's rate. A G-code
+    or sliced 3MF fills in the first, a 3D model the second (0.12.2)."""
+
     key = "print3d"
     name = "3D printing"
-    description = "Material by weight, print hours, machine rate and a failure allowance."
+    description = (
+        "Filament and print hours from the slicer, or the model's volume; the printer's rate "
+        "and a failure allowance. A G-code, a sliced 3MF or a 3D model fills it in."
+    )
+    reads = frozenset({"sliced", "model"})
 
     def form_class(self):
-        class PrintForm(forms.Form):
+        class PrintForm(Sectioned, forms.Form):
+            sections = (
+                ("From the slicer", ("grams", "print_hours", "pieces_per_print")),
+                ("…or from the model", ("volume", "solid_pct", "print_rate")),
+                ("Allowances and labor", ("failure_pct", "post_hours", "setup_hours")),
+            )
+
             description = forms.CharField(max_length=300)
             quantity = _dec(label="Quantity (pieces)", min_value=1, initial=1, required=True)
             material = forms.ModelChoiceField(_materials("filament"), label="Filament / resin")
-            grams = _dec(label="Material per piece (g)", required=True)
-            print_hours = _dec(label="Print hours per piece", required=True)
             machine = forms.ModelChoiceField(_machines("printer_3d"), label="Printer")
+            # Lines estimated before 0.12.2 have these per piece, and no pieces
+            # per print: one, so they price as they did.
+            grams = _dec(label="Filament per print (g)")
+            print_hours = _dec(label="Print hours per print")
+            pieces_per_print = _dec(
+                label="Pieces per print",
+                min_value=1,
+                initial=1,
+                help_text="When one print makes several pieces, its filament and hours are "
+                "shared among them.",
+            )
+            volume = _dec(
+                label="Model volume per piece (cm³)",
+                help_text="Used when the filament above is left at 0: weighed by the "
+                "filament's density.",
+            )
+            solid_pct = _dec(
+                label="Printed solid (%)",
+                initial=40,
+                max_value=100,
+                help_text="How much of the model is plastic, walls and infill: about 30 to 50 "
+                "for most parts, 100 for a solid one.",
+            )
+            print_rate = _dec(
+                label="Print rate (grams per hour)",
+                help_text="Used when the print hours are left at 0. From a print you've done: "
+                "its grams divided by its hours.",
+            )
             failure_pct = _dec(label="Failure allowance (%)", initial=10, max_value=100)
             post_hours = _dec(label="Post-processing hours per piece")
             setup_hours = _dec(label="Setup / slicing hours (once)")
+
+            def clean(self):
+                data = super().clean()
+                material = data.get("material")
+                if not data.get("grams"):
+                    if not data.get("volume"):
+                        self.add_error(
+                            "grams", "Give the filament per print, or the model's volume below."
+                        )
+                    elif not data.get("solid_pct"):
+                        self.add_error("solid_pct", "Give how much of the model is printed solid.")
+                    elif material is not None and not material.density_g_cm3:
+                        self.add_error(
+                            "material",
+                            "This filament has no density, so the model's volume can't be "
+                            "weighed: give it one (PLA is about 1.24 g/cm³), or enter the grams.",
+                        )
+                if not data.get("print_hours") and not data.get("print_rate"):
+                    self.add_error("print_hours", "Give the print hours, or a print rate below.")
+                return data
 
         return PrintForm
 
     def estimate(self, data, rates):
         qty = data["quantity"]
         allowance = 1 + (data.get("failure_pct") or ZERO) / 100
+        per_print = data.get("pieces_per_print") or D(1)
+        material = data["material"]
         b = _Builder(data["description"], qty, rates)
+        if data.get("grams"):
+            grams = data["grams"] / per_print * qty
+            note = ""
+        else:
+            density = material.density_g_cm3
+            solid = data["solid_pct"] / 100
+            grams = data["volume"] * solid * D(density.numerator) / D(density.denominator) * qty
+            note = (
+                f"{_n(data['volume'])} cm³ × {_n(data['solid_pct'])}% solid × "
+                f"{material.density_label}"
+            )
+        if data.get("print_hours"):
+            hours = data["print_hours"] / per_print * qty
+        else:
+            hours = grams / data["print_rate"]
         b.material(
-            data["material"],
-            data["grams"] * qty * allowance,
+            material,
+            grams * allowance,
             "g",
             label="Material (incl. failure allowance)",
+            note=note,
         )
-        b.machine(data["machine"], data["print_hours"] * qty * allowance, label="Print time")
+        b.machine(data["machine"], hours * allowance, label="Print time")
         b.labor((data.get("post_hours") or ZERO) * qty, "Post-processing")
         b.labor(data.get("setup_hours") or ZERO, "Setup / slicing")
         return b.finish()
+
+    def from_file(self, takeoff) -> dict:
+        out = {}
+        if takeoff.print_seconds or takeoff.filament_g:
+            if takeoff.filament_g:
+                out["grams"] = D(str(takeoff.filament_g)).quantize(D("0.1"))
+            if takeoff.print_seconds:
+                out["print_hours"] = (D(takeoff.print_seconds) / 3600).quantize(D("0.01"))
+            out["pieces_per_print"] = takeoff.pieces or 1
+        elif takeoff.volume:
+            out["volume"] = (D(str(takeoff.volume)) / 1000).quantize(D("0.01"))
+        if out and (filament := _filament_named(takeoff.filament)):
+            out["material"] = filament
+        return out
+
+
+def _filament_named(kind: str):
+    """The shop's one filament whose name says `kind` ("PLA"), if just one does."""
+    if not kind:
+        return None
+    pattern = rf"(^|[^A-Za-z]){re.escape(kind)}([^A-Za-z]|$)"
+    found = list(
+        _materials("filament").filter(name__iregex=pattern).values_list("pk", flat=True)[:2]
+    )
+    return found[0] if len(found) == 1 else None
 
 
 AREA_UNITS = [("sq_in", "in²"), ("sq_ft", "ft²"), ("sq_mm", "mm²"), ("sq_cm", "cm²")]

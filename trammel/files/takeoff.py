@@ -2,8 +2,10 @@
 
 A sheet metal part's flat pattern (a STEP file) gives the blank, the cut and the
 bends, laid out for its material's K-factor; a flat DXF drawing gives the cut and
-the blank; a 3D model gives its surface area and volume. Estimators fill their
-forms from it, and every number stays editable. Lengths are in millimeters.
+the blank; a 3D model gives its surface area and volume; a sliced print (0.12.2:
+G-code, or a sliced 3MF) gives its print time, filament and pieces. Estimators
+fill their forms from it, and every number stays editable. Lengths are in
+millimeters.
 """
 
 from __future__ import annotations
@@ -34,7 +36,19 @@ class Takeoff:
     volume: float | None = None
     #: The shop's material it's laid out for (a flat pattern's).
     material: object = None
+    #: A sliced print's (0.12.2): its time, filament, pieces and filament type.
+    print_seconds: int | None = None
+    filament_g: float | None = None
+    pieces: int | None = None
+    filament: str = ""
     notes: list = field(default_factory=list)
+
+    @property
+    def measured(self) -> bool:
+        """Whether it gave anything to fill a form with."""
+        return bool(
+            self.blank or self.surface or self.volume or self.print_seconds or self.filament_g
+        )
 
     @property
     def label(self) -> str:
@@ -69,12 +83,42 @@ class Takeoff:
             parts.append(f"{length(self.thickness)} thick")
         if self.surface:
             parts.append(f"{area(self.surface)} of surface")
+        if self.print_seconds:
+            hours, minutes = divmod(round(self.print_seconds / 60), 60)
+            parts.append(
+                f"{hours} h {minutes} min of printing" if hours else f"{minutes} min of printing"
+            )
+        if self.filament_g:
+            parts.append(f"{self.filament_g:,.1f} g of {self.filament or 'filament'}")
+        if self.pieces:
+            parts.append(f"{self.pieces} piece{'s' if self.pieces != 1 else ''}")
+        if self.volume and not self.print_seconds:
+            parts.append(f"{self.volume / 1000:,.2f} cm³ of model")
         return ", ".join(parts)
 
 
-def candidates(*targets):
-    """Documents attached to `targets` that could give a takeoff: a sheet metal
-    part, a DXF or a 3D model. Cheap: nothing is measured until one is chosen."""
+#: What a file can give: a flat pattern, a DXF drawing, a 3D model, a sliced print.
+SOURCES = frozenset({"flat", "dxf", "model", "sliced"})
+
+
+def sources(blob) -> set[str]:
+    """What `blob` could give, without opening it. A 3MF may be sliced too:
+    that's found when it's chosen."""
+    out = set()
+    if blob.flat:
+        out.add("flat")
+    if blob.kind == "dxf":
+        out.add("dxf")
+    if blob.model:
+        out.add("model")
+    if blob.kind == "gcode":
+        out.add("sliced")
+    return out
+
+
+def candidates(*targets, reads=SOURCES):
+    """Documents attached to `targets` that could give a takeoff an estimator
+    `reads` (some of SOURCES). Cheap: nothing is measured until one is chosen."""
     from . import services
 
     seen, out = set(), []
@@ -86,7 +130,7 @@ def candidates(*targets):
             blob = doc.current.blob if doc.current else None
             if blob is None or doc.pk in seen:
                 continue
-            if blob.flat or blob.kind == "dxf" or blob.model:
+            if sources(blob) & set(reads):
                 seen.add(doc.pk)
                 out.append(doc)
     return out
@@ -152,10 +196,38 @@ def take(document: Document, default_unit: str = "in") -> Takeoff | None:
                 f"{'are' if n != 1 else 'is'} counted as cuts."
             )
         return t
+    if blob.kind in ("gcode", "3mf"):
+        from . import sliced
+
+        found = sliced.read(services.blob_path(blob), blob.kind)
+        if found is not None:
+            kind = "sliced 3MF" if blob.kind == "3mf" else "G-code"
+            return Takeoff(
+                document,
+                f"{found.slicer} {kind}" if found.slicer else kind,
+                unit,
+                surface=model.get("area"),
+                volume=model.get("volume"),
+                print_seconds=found.seconds,
+                filament_g=found.grams,
+                pieces=found.pieces,
+                filament=found.filament,
+                notes=found.notes,
+            )
+        if blob.kind == "gcode":
+            return Takeoff(
+                document,
+                "G-code",
+                unit,
+                notes=["It has no slicer's print time or filament in it."],
+            )
     if model:
-        return Takeoff(
+        t = Takeoff(
             document, "3D model", unit, surface=model.get("area"), volume=model.get("volume")
         )
+        if model.get("volume") and not model.get("solid"):
+            t.notes.append("The model isn't closed, so its volume is approximate.")
+        return t
     return None
 
 

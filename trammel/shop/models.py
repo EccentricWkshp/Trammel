@@ -58,7 +58,8 @@ DENSITY_CHOICES = [(code, label) for code, (label, _) in DENSITY_UNITS.items()]
 #: Common metals, for the form's help.
 DENSITY_HINT = (
     "Steel 0.284 lb/in³ (7.85 g/cm³), stainless 0.289 (8.0), aluminum 0.098 (2.70), "
-    "brass 0.307 (8.5), copper 0.323 (8.96)."
+    "brass 0.307 (8.5), copper 0.323 (8.96). Filament in g/cm³: PLA 1.24, PETG 1.27, "
+    "ABS 1.04, TPU 1.21."
 )
 
 

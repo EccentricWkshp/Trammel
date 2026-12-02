@@ -740,6 +740,8 @@ class Builder:
             unit="kg",
             unit_cost=D("22.00"),
             markup=D("50"),
+            density=D("1.24"),
+            density_unit="g_cm3",
             vendor=self.filament_vendor,
         )
         self.screws = material(
