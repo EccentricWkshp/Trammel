@@ -3,9 +3,10 @@
 {% endif %}
 {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
 {% with groups=form.groups %}{% if groups %}
-{% for title, fields in groups %}
+{% for title, fields, rows in groups %}
 <fieldset class="form-section">
   {% if title %}<legend>{{ title }}</legend>{% endif %}
+  {% if rows %}{% include "partials/form_rows.html" %}{% endif %}
   {% for field in fields %}
   <div class="field{% if field.widget_type == 'checkbox' %} field-check{% endif %}">{{ field.as_field_group }}</div>
   {% endfor %}

@@ -150,7 +150,7 @@ class Builder:
     # ------------------------------------------------------------------
     def rough_estimates(self):
         """Rough estimates (0.12.0): a walnut coffee table someone asked about, priced
-        roughly with the generic estimator and an amount for the finish; a rough
+        from a cut list with the woodworking estimator (0.12.3); a rough
         laser sign design from an existing customer; and one that went nowhere.
         Adds to an instance already holding demo data (``--only rough_estimates``)."""
         from trammel.customers.models import Customer
@@ -172,6 +172,7 @@ class Builder:
         laser = Machine.objects.filter(kind="laser", is_active=True).order_by("name").first()
         walnut = Material.objects.get(name="Black walnut")
         ply = Material.objects.get(name="Baltic birch plywood")
+        oil = Material.objects.get(name="Danish oil")
 
         table = roughs.create_rough_estimate(
             RoughEstimate(
@@ -182,18 +183,40 @@ class Builder:
                 "Saw a photo of one at a friend's. Wants it before the holidays.",
             )
         )
+
+        def part(count, length, width, thickness, name):
+            return {
+                "count": count,
+                "name": name,
+                "length": length,
+                "width": width,
+                "thickness": thickness,
+                "material": str(walnut.pk),
+            }
+
         estimate(
             table,
-            "generic",
+            "wood",
             description="Walnut coffee table, about 48 x 24 in",
             quantity="1",
-            material=str(walnut.pk),
-            material_quantity="22",
-            material_unit="board_ft",
-            labor_hours="14",
+            length_unit="in",
+            parts=[
+                part(1, "48", "24", "7/8", "top"),
+                part(4, "16-1/8", "2-1/4", "2-1/4", "legs"),
+                part(2, "40", "3-1/2", "3/4", "long aprons"),
+                part(2, "16", "3-1/2", "3/4", "short aprons"),
+            ],
+            lumber_waste_pct="30",
+            sheet_waste_pct="15",
+            cutting_hours="6",
+            assembly_hours="5",
             setup_hours="1.5",
+            finish=str(oil.pk),
+            coats="3",
+            coverage="130",
+            coverage_unit="sq_ft",
+            finishing_hours="3",
         )
-        roughs.save_line(roughs.amount_line(table, "Finish: Danish oil and wax", D("90")))
 
         sign = roughs.create_rough_estimate(
             RoughEstimate(

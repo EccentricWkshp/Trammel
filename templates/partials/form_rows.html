@@ -1,0 +1,19 @@
+{# A formset as a table of rows, with a button that adds one (static/trammel.js). #}
+<div class="form-rows" data-rows-box>
+  {{ rows.management_form }}
+  {% if rows.help %}<p class="muted small">{{ rows.help }}</p>{% endif %}
+  {% for e in rows.non_form_errors %}<p class="error">{{ e }}</p>{% endfor %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr>{% for field in rows.empty_form.visible_fields %}<th scope="col">{{ field.label }}</th>{% endfor %}</tr></thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>{% for field in row.visible_fields %}<td>{{ field }}{% for e in field.errors %}<p class="error">{{ e }}</p>{% endfor %}</td>{% endfor %}</tr>
+        {% if row.non_field_errors %}<tr><td colspan="{{ row.visible_fields|length }}">{% for e in row.non_field_errors %}<p class="error">{{ e }}</p>{% endfor %}</td></tr>{% endif %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <template data-row-template><tr>{% for field in rows.empty_form.visible_fields %}<td>{{ field }}</td>{% endfor %}</tr></template>
+  <button type="button" class="button" data-add-row hidden>{{ rows.add_label|default:"Add a row" }}</button>
+</div>

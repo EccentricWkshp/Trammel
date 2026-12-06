@@ -20,6 +20,7 @@ Adding an estimator means a subclass here and an entry in `ESTIMATORS`.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -196,18 +197,23 @@ def _n(value: Decimal) -> str:
 
 class Sectioned:
     """A long form shown in headed sections (partials/form_body.html): fields
-    not named in `sections` come first, under no heading."""
+    not named in `sections` come first, under no heading. A section named by a
+    string rather than fields is a set of rows (a formset, 0.12.3), shown as a
+    table with a button to add one."""
 
     sections: tuple = ()
 
     def groups(self):
-        named = {name for _, names in self.sections for name in names}
+        named = {n for _, names in self.sections if not isinstance(names, str) for n in names}
         first = [f for f in self.visible_fields() if f.name not in named]
-        out = [("", first)] if first else []
+        out = [("", first, None)] if first else []
         for title, names in self.sections:
+            if isinstance(names, str):
+                out.append((title, [], getattr(self, names)))
+                continue
             fields = [self[name] for name in names if name in self.fields]
             if fields:
-                out.append((title, fields))
+                out.append((title, fields, None))
         return out
 
 
@@ -278,13 +284,16 @@ class Estimator:
 
     @staticmethod
     def clean_inputs(data: dict) -> dict:
-        """Cleaned form data → JSON-safe inputs, stored on the line."""
+        """Cleaned form data → JSON-safe inputs, stored on the line. Rows (a
+        cut list) are a list of such dicts."""
         out = {}
         for key, value in data.items():
             if hasattr(value, "pk"):
                 out[key] = str(value.pk)
             elif isinstance(value, Decimal):
                 out[key] = str(value)
+            elif isinstance(value, list) and all(isinstance(v, dict) for v in value):
+                out[key] = [Estimator.clean_inputs(v) for v in value]
             else:
                 out[key] = value
         return out
@@ -293,7 +302,7 @@ class Estimator:
 class GenericEstimator(Estimator):
     key = "generic"
     name = "Generic (materials + labor + machine time)"
-    description = "For woodworking and anything without its own estimator."
+    description = "For anything without an estimator of its own."
 
     def form_class(self):
         class GenericForm(forms.Form):
@@ -977,6 +986,384 @@ class MetalFabEstimator(Estimator):
         return out if len(out) > 1 else {}
 
 
+_FRACTION = re.compile(r"^\s*(?:(\d+(?:\.\d+)?)(?:\s+|\s*-\s*))?(\d+)\s*/\s*(\d+)\s*$")
+
+
+class LengthField(forms.DecimalField):
+    """A length as a woodworker writes it: 30.5, 30-1/2, 30 1/2 or 3/4 (0.12.3)."""
+
+    def __init__(self, **kw):
+        kw.setdefault("required", False)
+        kw.setdefault("min_value", 0)
+        super().__init__(max_digits=12, decimal_places=4, **kw)
+        self.widget = forms.TextInput(attrs={"inputmode": "decimal", "autocomplete": "off"})
+
+    def to_python(self, value):
+        if isinstance(value, str) and (match := _FRACTION.match(value)):
+            whole, num, den = match.groups()
+            if int(den) == 0:
+                raise forms.ValidationError("A fraction can't be over 0.")
+            value = (D(whole or 0) + D(num) / D(den)).quantize(D("0.0001"))
+            return D(f"{value.normalize():f}")  # 30.5, not 30.5000
+        return super().to_python(value)
+
+
+def _mm(value, unit: str) -> Decimal:
+    factor = units.get(unit).factor
+    return D(value) * D(factor.numerator) / D(factor.denominator)
+
+
+def _per(unit: str, mm_value: Decimal) -> Decimal:
+    factor = units.get(unit).factor
+    return mm_value * D(factor.denominator) / D(factor.numerator)
+
+
+def _wood_measure(material) -> str | None:
+    """How a cut list's material is priced: "board_ft" (lumber by the board foot
+    or any volume), "length" (lumber by the foot or the stick), "area" (sheet
+    goods), or None when it can't be."""
+    can = material.convertible_units()
+    if "board_ft" in can:
+        return "board_ft"
+    if material.category == Material.Category.LUMBER and "in" in can:
+        return "length"
+    if "sq_in" in can:
+        return "area"
+    if "in" in can:
+        return "length"
+    return None
+
+
+class WoodEstimator(Estimator):
+    """Woodworking from a cut list (0.12.3): each part's size and material, for
+    one piece. Lumber by the board foot at the thickness it's bought in (a 3/4
+    in part from 4/4 stock is an inch thick), or by its length; sheet goods by
+    area, or in whole sheets; each with a waste allowance. A finish by the parts'
+    surface area, machine time, labor and hardware."""
+
+    key = "wood"
+    name = "Woodworking (cut list)"
+    description = (
+        "A cut list of parts: lumber by the board foot or length and sheet goods by area, "
+        "with waste; a finish by the parts' surface; machine time, labor and hardware."
+    )
+
+    def form_class(self):
+        materials = _materials("lumber", "sheet")
+
+        class PartForm(forms.Form):
+            count = forms.IntegerField(label="Count", min_value=1)
+            name = forms.CharField(label="Part", max_length=80, required=False)
+            length = LengthField(label="Length", required=True)
+            width = LengthField(label="Width", required=True)
+            thickness = LengthField(label="Thickness")
+            material = forms.ModelChoiceField(
+                materials, label="Material", required=False, empty_label="— none —"
+            )
+
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                for each in self.fields.values():
+                    each.widget.attrs["aria-label"] = each.label
+
+        class PartRows(forms.BaseFormSet):
+            help = (
+                "One piece's parts, in the units above. Fractions are fine (30-1/2, 3/4). "
+                "Thickness is needed only for lumber that doesn't have its own, and for the "
+                "edges in the finish's area."
+            )
+            add_label = "Add part"
+
+            def initial_form_count(self):
+                # Every row may be left blank: a part cleared out is dropped.
+                return 0 if self.is_bound else super().initial_form_count()
+
+        Rows = forms.formset_factory(PartForm, formset=PartRows, extra=3)
+
+        class WoodForm(Sectioned, forms.Form):
+            sections = (
+                ("Cut list", "parts"),
+                ("Material allowances", ("lumber_waste_pct", "sheet_waste_pct", "whole_sheets")),
+                (
+                    "Machine and labor",
+                    (
+                        "machine",
+                        "machine_hours",
+                        "cutting_hours",
+                        "assembly_hours",
+                        "setup_hours",
+                    ),
+                ),
+                (
+                    "Finish",
+                    ("finish", "coats", "coverage", "coverage_unit", "finishing_hours"),
+                ),
+                ("Everything else", ("hardware",)),
+            )
+
+            description = forms.CharField(max_length=300)
+            quantity = _dec(label="Quantity (pieces)", min_value=1, initial=1, required=True)
+            length_unit = forms.ChoiceField(
+                choices=LENGTH_UNITS,
+                initial="in",
+                label="Units",
+                required=False,
+                help_text="For the cut list.",
+            )
+            lumber_waste_pct = _dec(
+                label="Lumber waste (%)",
+                initial=25,
+                max_value=500,
+                help_text="Defects, checks, edging and offcuts: often 20 to 40.",
+            )
+            sheet_waste_pct = _dec(label="Sheet goods waste (%)", initial=15, max_value=500)
+            whole_sheets = forms.BooleanField(
+                label="Charge sheet goods in whole sheets",
+                required=False,
+                help_text="The parts' area with waste, rounded up to the sheets it takes.",
+            )
+            machine = forms.ModelChoiceField(_machines(), required=False)
+            machine_hours = _dec(label="Machine hours per piece")
+            cutting_hours = _dec(label="Milling and cutting hours per piece")
+            assembly_hours = _dec(label="Assembly hours per piece")
+            setup_hours = _dec(label="Setup / design hours (once)")
+            finish = forms.ModelChoiceField(
+                _materials("finish"),
+                required=False,
+                help_text="Priced by the parts' surface: both faces, and edges with a thickness.",
+            )
+            coats = _dec(label="Coats", initial=1, min_value=0)
+            coverage = _dec(
+                label="Coverage (area per unit of the finish)",
+                help_text="From the can: Danish oil covers about 500 sq ft a gallon. Not needed "
+                "for a finish priced by area.",
+            )
+            coverage_unit = forms.ChoiceField(
+                choices=[("sq_ft", "ft²"), ("sq_m", "m²")],
+                initial="sq_ft",
+                label="Coverage in",
+                required=False,
+            )
+            finishing_hours = _dec(label="Sanding and finishing hours per piece")
+            hardware = _dec(label="Hardware (cost per piece)")
+
+            def __init__(self, data=None, *args, **kwargs):
+                if data is not None and isinstance(data.get("parts"), list):
+                    data = _rows_data(data, "parts", "part")
+                super().__init__(data, *args, **kwargs)
+                initial_parts = _as_written(
+                    (self.initial or {}).get("parts"),
+                    (self.initial or {}).get("length_unit") or "in",
+                )
+                # Bound, a row's values are what was posted, never the line's.
+                self.parts = Rows(
+                    data, initial=None if data is not None else initial_parts, prefix="part"
+                )
+                if data is None and initial_parts:
+                    self.parts.extra = 1
+
+            def clean(self):
+                data = super().clean()
+                if not self.parts.is_valid():
+                    raise forms.ValidationError("Check the cut list.")
+                rows = [f for f in self.parts.forms if f.cleaned_data]
+                if not rows:
+                    raise forms.ValidationError("Give the cut list at least one part.")
+                for row in rows:
+                    material = row.cleaned_data.get("material")
+                    if material is None:
+                        continue
+                    how = _wood_measure(material)
+                    if how is None:
+                        row.add_error(
+                            "material",
+                            "Can't be priced by the board foot, area or length: give it a size, "
+                            "or count it in one of those.",
+                        )
+                    elif (
+                        how == "board_ft"
+                        and material.thickness is None
+                        and not row.cleaned_data.get("thickness")
+                    ):
+                        row.add_error(
+                            "thickness", "Give its thickness: the lumber doesn't have one."
+                        )
+                if any(row.errors for row in rows):
+                    raise forms.ValidationError("Check the cut list.")
+                data["parts"] = [row.cleaned_data for row in rows]
+                finish = data.get("finish")
+                if (
+                    finish is not None
+                    and "sq_in" not in finish.convertible_units()
+                    and not data.get("coverage")
+                ):
+                    self.add_error(
+                        "coverage",
+                        "Give the finish's coverage: it isn't priced by area.",
+                    )
+                return data
+
+        return WoodForm
+
+    def estimate(self, data, rates):
+        qty = data["quantity"]
+        unit = data.get("length_unit") or "in"
+        b = _Builder(data["description"], qty, rates)
+        parts = data.get("parts") or []
+        groups: dict = {}
+        surface_mm2 = ZERO
+        for part in parts:
+            n = D(part["count"])
+            length, width = _mm(part["length"], unit), _mm(part["width"], unit)
+            material = part.get("material")
+            own = _mm(part["thickness"], unit) if part.get("thickness") else None
+            thick = own
+            if thick is None and material is not None and material.thickness is not None:
+                thick = _mm(material.thickness, material.thickness_unit or "in")
+            faces = 2 * length * width + (2 * (length + width) * thick if thick else ZERO)
+            surface_mm2 += n * faces
+            if material is not None:
+                groups.setdefault(material.pk, (material, []))[1].append((part, n, length, width))
+
+        lumber_waste = 1 + (data.get("lumber_waste_pct") or ZERO) / 100
+        sheet_waste = 1 + (data.get("sheet_waste_pct") or ZERO) / 100
+        for material, rows in groups.values():
+            how = _wood_measure(material)
+            names = ", ".join(dict.fromkeys(p["name"] for p, *_ in rows if p.get("name")))
+            if how == "board_ft":
+                bought = (
+                    _mm(material.thickness, material.thickness_unit or "in")
+                    if material.thickness is not None
+                    else None
+                )
+                ml = sum(
+                    (
+                        n * length * width * _stock_thickness(bought, p, unit) / 1000
+                        for p, n, length, width in rows
+                    ),
+                    ZERO,
+                )
+                board_ft = ml / D("2359.737216") * qty * lumber_waste
+                note = f"{_n(data.get('lumber_waste_pct') or ZERO)}% waste"
+                b.material(
+                    material,
+                    board_ft,
+                    "board_ft",
+                    label=f"Lumber{': ' + names if names else ''}",
+                    note=note,
+                )
+            elif how == "length":
+                mm = sum((n * length for p, n, length, width in rows), ZERO) * qty * lumber_waste
+                b.material(
+                    material,
+                    _per(unit, mm),
+                    unit,
+                    label=f"Lumber{': ' + names if names else ''}",
+                    note=f"{_n(data.get('lumber_waste_pct') or ZERO)}% waste",
+                )
+            elif how == "area":
+                mm2 = sum((n * length * width for p, n, length, width in rows), ZERO)
+                mm2 *= qty * sheet_waste
+                label = f"Sheet goods{': ' + names if names else ''}"
+                waste_note = f"{_n(data.get('sheet_waste_pct') or ZERO)}% waste"
+                sheet = material.sheet_area_sq_mm
+                if data.get("whole_sheets") and sheet and material.unit in ("sheet", "each"):
+                    sheets = math.ceil(mm2 / D(str(sheet)))
+                    area = _per(SQUARE[unit], mm2).quantize(D("0.01"))
+                    b.material(
+                        material,
+                        D(sheets),
+                        material.unit,
+                        label=label,
+                        note=f"{_n(area)} {units.get(SQUARE[unit]).label} with "
+                        f"{waste_note}, in whole sheets",
+                    )
+                else:
+                    b.material(material, _per(SQUARE[unit], mm2), SQUARE[unit], label=label,
+                               note=waste_note)  # fmt: skip
+
+        if (finish := data.get("finish")) is not None and surface_mm2:
+            coats = data.get("coats") or ZERO
+            area_mm2 = surface_mm2 * qty
+            if "sq_in" in finish.convertible_units():
+                b.material(
+                    finish,
+                    _per(SQUARE[unit], area_mm2 * coats),
+                    SQUARE[unit],
+                    label="Finish",
+                    note=f"{_n(coats)} coat{'s' if coats != 1 else ''}",
+                )
+            elif data.get("coverage"):
+                cover_unit = data.get("coverage_unit") or "sq_ft"
+                area = _per(cover_unit, area_mm2)
+                b.material(
+                    finish,
+                    area * coats / data["coverage"],
+                    finish.unit,
+                    label="Finish",
+                    note=f"{_n(area.quantize(D('0.01')))} {units.get(cover_unit).label} × "
+                    f"{_n(coats)} coat{'s' if coats != 1 else ''} at "
+                    f"{_n(data['coverage'])} {units.get(cover_unit).label} a "
+                    f"{units.get(finish.unit).label}",
+                )
+
+        if hardware := data.get("hardware"):
+            cost = hardware * qty
+            b._add(
+                "materials",
+                "Hardware",
+                f"{_n(hardware)} × {_n(qty)} + {rates.markup.normalize():f}% markup",
+                cost,
+                cost * (1 + rates.markup / 100),
+            )
+        b.machine(data.get("machine"), (data.get("machine_hours") or ZERO) * qty)
+        b.labor((data.get("cutting_hours") or ZERO) * qty, "Milling and cutting")
+        b.labor((data.get("assembly_hours") or ZERO) * qty, "Assembly")
+        b.labor((data.get("finishing_hours") or ZERO) * qty, "Sanding and finishing")
+        b.labor(data.get("setup_hours") or ZERO, "Setup / design")
+        return b.finish()
+
+
+def _as_written(parts, unit: str):
+    """A saved cut list's sizes as a woodworker writes them: 16-1/8, not 16.125."""
+    if not parts:
+        return parts
+    out = []
+    for part in parts:
+        part = dict(part)
+        for key in ("length", "width", "thickness"):
+            if part.get(key) not in (None, ""):
+                part[key] = units.length_label(D(str(part[key])), unit)
+        out.append(part)
+    return out
+
+
+def _stock_thickness(bought, part, unit) -> Decimal:
+    """The lumber a part takes, through its thickness (mm): the thickness it's
+    bought in, so a 3/4 in part from 4/4 is an inch; a part thicker than that is
+    glued up from layers of it, so a 2-1/4 in leg from 4/4 is three. Lumber with
+    no thickness of its own goes by the part's."""
+    own = _mm(part["thickness"], unit) if part.get("thickness") else None
+    if bought is None:
+        return own
+    if own is None or own <= bought:
+        return bought
+    return bought * math.ceil(own / bought)
+
+
+def _rows_data(data: dict, key: str, prefix: str) -> dict:
+    """Inputs with rows as a list (stored on a line, or sent to the API) as a
+    form's posted data: the formset's numbered fields and counts."""
+    out = {k: v for k, v in data.items() if k != key}
+    rows = data.get(key) or []
+    out[f"{prefix}-TOTAL_FORMS"] = str(len(rows))
+    out[f"{prefix}-INITIAL_FORMS"] = "0"
+    for i, row in enumerate(rows):
+        for name, value in (row or {}).items():
+            out[f"{prefix}-{i}-{name}"] = "" if value is None else value
+    return out
+
+
 ESTIMATORS: dict[str, Estimator] = {
     e.key: e
     for e in (
@@ -985,6 +1372,7 @@ ESTIMATORS: dict[str, Estimator] = {
         LaserEstimator(),
         CuttingEstimator(),
         MetalFabEstimator(),
+        WoodEstimator(),
     )
 }
 

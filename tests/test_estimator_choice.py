@@ -82,7 +82,7 @@ def test_the_laser_form_in_sections(admin_client, revision, laser):  # noqa: F81
 def test_all_are_offered_until_some_are_turned_off(setup_done):
     assert [e.key for e in offered()] == list(ESTIMATORS)
     _turn_off("metal", "print3d")
-    assert [e.key for e in offered()] == ["generic", "laser", "cutting"]
+    assert [e.key for e in offered()] == ["generic", "laser", "cutting", "wood"]
     # The generic estimator can't be turned off.
     _turn_off("generic", "metal")
     assert "generic" in [e.key for e in offered()]
@@ -105,7 +105,7 @@ def test_the_settings_checklist(admin_client, setup_done):
         },
     )
     assert response.status_code == 302
-    assert sorted(QuoteSettings.load().estimators_off) == ["metal", "print3d"]
+    assert sorted(QuoteSettings.load().estimators_off) == ["metal", "print3d", "wood"]
     form = QuoteSettingsForm(instance=QuoteSettings.load())
     assert form.fields["estimators"].initial == keep
 
@@ -180,4 +180,4 @@ def test_the_api_refuses_a_turned_off_estimator(admin_client, revision, laser): 
         content_type="application/json",
     )
     assert response.status_code == 422
-    assert "One this shop uses: generic, print3d, cutting, metal" in response.content.decode()
+    assert "One this shop uses: generic, print3d, cutting, metal, wood" in response.content.decode()

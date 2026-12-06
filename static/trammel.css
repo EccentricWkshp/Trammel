@@ -132,6 +132,13 @@ input[type="checkbox"] { width: 1.1rem; height: 1.1rem; vertical-align: -0.15em;
 /* A long form in headed sections (0.12.1): the metal fabrication estimator. */
 .stack > .form-section { margin: 0 0 var(--space-5); padding: var(--space-3) var(--space-4) 0; }
 .form-section > .field { margin-bottom: var(--space-4); }
+/* Rows of a form: a cut list (0.12.3). */
+.form-rows { margin-bottom: var(--space-4); }
+.form-rows .table-wrap { margin: var(--space-2) 0; }
+.form-rows td { padding: .3rem .35rem; vertical-align: top; }
+.form-rows td input, .form-rows td select { width: 100%; min-width: 4.5rem; }
+.form-rows td:nth-child(2) input { min-width: 8rem; }
+.form-rows td select { min-width: 10rem; }
 .field > .helptext, .stack > div > .helptext { margin: 0 0 .4rem; }
 .field > fieldset { margin: 0; }
 .field > fieldset > .helptext { margin: 0 0 .4rem; }

@@ -19,6 +19,23 @@
       if (!box.contains(event.target)) box.open = false;
     });
   });
+  // Rows of a form (a cut list, 0.12.3): "Add" copies the blank row's template
+  // with the next number. Without this file the blank rows are still there.
+  document.querySelectorAll("[data-rows-box]").forEach(function (box) {
+    var add = box.querySelector("[data-add-row]");
+    var total = box.querySelector('input[name$="-TOTAL_FORMS"]');
+    var template = box.querySelector("template[data-row-template]");
+    if (!add || !total || !template) return;
+    add.hidden = false;
+    add.addEventListener("click", function () {
+      var n = parseInt(total.value, 10) || 0;
+      var body = box.querySelector("tbody");
+      body.insertAdjacentHTML("beforeend", template.innerHTML.replace(/__prefix__/g, String(n)));
+      total.value = String(n + 1);
+      var first = body.lastElementChild.querySelector("input, select");
+      if (first) first.focus();
+    });
+  });
   // Settings that only matter while a switch is on ([data-shown-by="<checkbox id>"]).
   // The server already hides them when the saved switch is off; this follows the
   // box as it is ticked, before saving.
