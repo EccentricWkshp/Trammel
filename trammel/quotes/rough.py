@@ -189,19 +189,28 @@ def delete_rough_estimate(rough: RoughEstimate, *, reason: str = "") -> None:
 
 
 def _quote_line(revision, line: RoughEstimateLine) -> None:
-    """The rough estimate's line on the quote: estimated again at the quote's
-    rates, or, when its inputs no longer hold (a material archived since),
-    carried over as an item at the rough estimate's price."""
+    """The rough estimate's line on the quote, estimated again at the quote's
+    rates with the materials it was made with (0.12.4). One archived since
+    stays on it, and the quote shows the line to correct before it's sent
+    (services.line_problems): nothing is assumed to be had. When its estimate
+    no longer works at all (a material gone for good), it's carried over at
+    the rough estimate's price, marked to be estimated again."""
     from . import services
+    from .estimators import keep_choices
 
     estimator = ESTIMATORS.get(line.estimator)
+    problem = "its estimator is no longer built in"
     if estimator is not None:
-        form = estimator.form_class()(line.inputs)
+        form = keep_choices(estimator.form_class()(line.inputs), line.inputs)
         if form.is_valid():
             services.save_estimate(
                 services.estimate_line(revision, line.estimator, form.cleaned_data)
             )
             return
+        fields = [form.fields[f].label or f for f in form.errors if f in form.fields]
+        problem = (
+            "its " + (", ".join(str(f).lower() for f in fields) or "inputs") + " no longer hold"
+        )
     services.save_line(
         QuoteLine(
             revision=revision,
@@ -211,6 +220,8 @@ def _quote_line(revision, line: RoughEstimateLine) -> None:
             unit="each",
             unit_price=(line.line_total / line.quantity).quantize(D("0.0001")),
             unit_cost=(line.cost_total / line.quantity).quantize(D("0.0001")),
+            attention=f"Carried over from the rough estimate at its price: {problem}. "
+            "Estimate it again, or edit this line to confirm its price",
         )
     )
 

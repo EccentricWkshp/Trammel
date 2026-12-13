@@ -17,6 +17,31 @@ from .models import (
 WEAR_ROWS = 4
 
 
+class _MaterialsByCategory(forms.models.ModelChoiceIterator):
+    """Materials under a heading for each category (0.12.4), in the categories'
+    own order (sheet goods, lumber, metal stock…); one category, no headings."""
+
+    def __iter__(self):
+        if self.field.empty_label is not None:
+            yield ("", self.field.empty_label)
+        groups: dict[str, list] = {}
+        for obj in self.queryset:
+            groups.setdefault(obj.category, []).append(self.choice(obj))
+        if len(groups) == 1:
+            yield from next(iter(groups.values()))
+            return
+        labels = dict(Material.Category.choices)
+        order = {code: i for i, code in enumerate(labels)}
+        for code in sorted(groups, key=lambda c: order.get(c, len(order))):
+            yield (labels.get(code, code), groups[code])
+
+
+class MaterialChoiceField(forms.ModelChoiceField):
+    """A material menu grouped by category: a long price list stays scannable."""
+
+    iterator = _MaterialsByCategory
+
+
 class MachineForm(forms.ModelForm):
     """A machine, with the rate calculator's inputs grouped for the template."""
 

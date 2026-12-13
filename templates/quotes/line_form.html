@@ -4,6 +4,7 @@
 {% block content %}
 <p class="breadcrumb"><a href="{{ revision.get_absolute_url }}">{{ revision }}</a></p>
 <h1>{{ title }}</h1>
+{% if problems %}<aside class="callout warn" role="status">{% for p in problems %}<p>{{ p }}.</p>{% endfor %}</aside>{% endif %}
 <form method="post" class="stack" novalidate>
   {% csrf_token %}
   {% if form.offers_new_product %}

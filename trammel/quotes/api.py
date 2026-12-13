@@ -23,6 +23,9 @@ class QuoteLineOut(ModelSchema):
     #: The estimator's rows ({label, detail, cost, price}); each row's cost is
     #: left out without permission to see costs (core.see_costs).
     breakdown: list[dict]
+    #: On a draft, what must be corrected before it's sent (0.12.4): a material
+    #: or machine it uses that's archived or deleted, or a note on the line.
+    problems: list[str] = []
 
     class Meta:
         model = QuoteLine
@@ -43,6 +46,12 @@ class QuoteLineOut(ModelSchema):
             "group",
             "included",
         ]
+
+    @staticmethod
+    def resolve_problems(obj):
+        if not obj.revision.is_draft:
+            return []
+        return services.line_problems([obj]).get(obj.pk, [])
 
     @staticmethod
     def resolve_breakdown(obj, context):

@@ -138,6 +138,82 @@ def test_laser_estimator_breakdown(revision, laser, ply):
 
 
 @pytest.mark.django_db
+def test_laser_offers_stock_besides_sheet_goods(revision, laser, ply):
+    """Brass strip engraved on the laser: metal stock, counted by the stick."""
+    strip = Material.objects.create(
+        name='Brass strip 0.032" x 1" x 36"', category="metal", unit="each", unit_cost=D("12")
+    )
+    pla = Material.objects.create(name="PLA", category="filament", unit="kg")
+    choices = ESTIMATORS["laser"].form_class()().fields["material"].queryset
+    assert strip in choices and ply in choices and pla not in choices
+
+    base = {
+        "description": "Name plates",
+        "quantity": "6",
+        "material": str(strip.pk),
+        "area_unit": "sq_in",
+        "engrave_minutes": "2",
+        "machine": str(laser.pk),
+    }
+    # No size: it can't be priced by area, so the form says so.
+    form = ESTIMATORS["laser"].form_class()({**base, "area": "3"})
+    assert not form.is_valid() and "be priced by area" in form.errors["area"][0]
+    # In whole pieces, its own unit.
+    form = ESTIMATORS["laser"].form_class()({**base, "sheets": "1"})
+    assert form.is_valid(), form.errors
+    line = services.save_estimate(services.estimate_line(revision, "laser", form.cleaned_data))
+    row = {r["label"]: r for r in line.breakdown}["Material (pieces)"]
+    assert row["unit"] == "each" and row["price"] == "18.00"  # 12 + 50%
+    # Given its size, by area: 6 × 3 in² of a 36 in² stick at 12 → 6.00, +50%.
+    strip.width, strip.length, strip.dimension_unit = D("1"), D("36"), "in"
+    strip.save()
+    form = ESTIMATORS["laser"].form_class()({**base, "area": "3", "waste_pct": "0"})
+    assert form.is_valid(), form.errors
+    line = services.save_estimate(services.estimate_line(revision, "laser", form.cleaned_data))
+    assert {r["label"]: r for r in line.breakdown}["Material (incl. waste)"]["price"] == "9.00"
+
+
+@pytest.mark.django_db
+def test_laser_prices_strip_counted_by_the_inch_by_its_width(revision, laser):
+    """Tags cut from 1/2 in brass strip counted by the inch: an area is the strip
+    it takes, in inches."""
+    strip = Material.objects.create(
+        name='Brass strip 1/2" x 36"',
+        category="metal",
+        unit="in",
+        unit_cost=D("0.20"),
+        markup=D("0"),
+        thickness=D("0.032"),
+        thickness_unit="in",
+        width=D("0.5"),
+        length=D("36"),
+        dimension_unit="in",
+    )
+    data = {
+        "description": "Brass tags",
+        "quantity": "10",
+        "material": str(strip.pk),
+        "area": "0.75",
+        "area_unit": "sq_in",
+        "waste_pct": "20",
+        "engrave_minutes": "1",
+        "machine": str(laser.pk),
+    }
+    form = ESTIMATORS["laser"].form_class()(data)
+    assert form.is_valid(), form.errors
+    line = services.save_estimate(services.estimate_line(revision, "laser", form.cleaned_data))
+    row = {r["label"]: r for r in line.breakdown}["Material (incl. waste)"]
+    # 10 × 0.75 in² + 20% = 9 in² of 1/2 in strip: 18 in at 0.20.
+    assert row["unit"] == "in" and row["quantity"] == "18" and row["cost"] == "3.60"
+    assert row["detail"].startswith("18 in of ") and "(9 in² at 1/2 in wide)" in row["detail"]
+    # Without a width it can't say how much strip an area takes.
+    strip.width = None
+    strip.save()
+    form = ESTIMATORS["laser"].form_class()(data)
+    assert not form.is_valid() and "its width" in form.errors["area"][0]
+
+
+@pytest.mark.django_db
 def test_print_estimator_applies_failure_allowance(revision, setup_done):
     printer = Machine.objects.create(name="Prusa", kind="printer_3d", hourly_rate=D("5"))
     pla = Material.objects.create(

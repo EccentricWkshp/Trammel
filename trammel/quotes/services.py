@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import uuid
 from collections.abc import Callable
 from decimal import Decimal
 
@@ -222,6 +223,54 @@ def price_line(line: QuoteLine) -> QuoteLine:
         factor = 1 - line.discount_pct / 100
         line.split = {k: str(round_money(Decimal(v) * factor)) for k, v in line.split.items()}
     return line
+
+
+def _uuids(value) -> set[str]:
+    """Every UUID written in a line's inputs, rows included."""
+    if isinstance(value, dict):
+        return set().union(*(_uuids(v) for v in value.values())) if value else set()
+    if isinstance(value, list):
+        return set().union(*(_uuids(v) for v in value)) if value else set()
+    if isinstance(value, str) and len(value) == 36:
+        try:
+            return {str(uuid.UUID(value))}
+        except ValueError:
+            return set()
+    return set()
+
+
+def line_problems(lines) -> dict:
+    """What needs correcting on each of these lines before its quote is sent
+    (0.12.4), by line id, for lines with any: a material or machine it uses
+    that's archived or deleted (nothing on a quote says it's still to be had),
+    and its own `attention` note."""
+    from trammel.shop.models import Machine, Material
+
+    lines = list(lines)
+    refs = {
+        line.pk: {str(pk) for pk in (line.material_id, line.machine_id) if pk} | _uuids(line.inputs)
+        for line in lines
+    }
+    wanted = set().union(*refs.values()) if refs else set()
+    gone = {}
+    for model, noun in ((Material, ""), (Machine, " (machine)")):
+        for obj in model.all_objects.filter(pk__in=wanted):
+            if obj.deleted_at is not None:
+                gone[str(obj.pk)] = f"{obj}{noun} was deleted"
+            elif not obj.is_active:
+                gone[str(obj.pk)] = f"{obj}{noun} is archived"
+    out = {}
+    for line in lines:
+        found = sorted(gone[pk] for pk in refs[line.pk] if pk in gone)
+        if found:
+            found = [
+                "; ".join(found) + ": choose what's available now, or bring it back, before sending"
+            ]
+        if line.attention:
+            found.append(line.attention)
+        if found:
+            out[line.pk] = found
+    return out
 
 
 @transaction.atomic

@@ -31,7 +31,7 @@ from trammel.jobs import services as jobs
 from trammel.jobs.models import TERMINAL, Job
 
 from . import from_files, services
-from .estimators import ESTIMATORS, is_offered, offered
+from .estimators import ESTIMATORS, is_offered, keep_choices, offered
 from .forms import (
     LINE_FORMS,
     ApprovalForm,
@@ -194,6 +194,10 @@ def revision_detail(request, pk):
     can_edit = revision.is_draft and access.has_perm(actor, "quotes.edit", revision)
     can_costs = access.has_perm(actor, "core.see_costs")
     lines = list(revision.lines.select_related("product", "machine", "material", "tax_category"))
+    # What to correct before sending (0.12.4); a sent revision is the record.
+    problems = services.line_problems(lines) if revision.is_draft else {}
+    for line in lines:
+        line.problems = problems.get(line.pk, [])
     margin = None
     if can_costs and revision.subtotal:
         margin = ((revision.subtotal - revision.cost_total) / revision.subtotal * 100).quantize(
@@ -207,6 +211,7 @@ def revision_detail(request, pk):
             "quote": revision.quote,
             "job": revision.quote.job,
             "lines": lines,
+            "problem_count": len(problems),
             "has_choices": any(line.offer != QuoteLine.Offer.INCLUDED for line in lines),
             "form": RevisionForm(instance=revision) if can_edit else None,
             "can_edit": can_edit,
@@ -330,6 +335,7 @@ def line_edit(request, pk, kind=None, line_pk=None):
     if form_class is None:
         raise Http404
     form = form_class(request.POST or None, initial=form_class.initial_from(line) if line else None)
+    keep_choices(form, form_class.initial_from(line) if line else None)
     if revision.quote.is_change_order and hasattr(form, "allow_credit"):
         form.allow_credit()
     can_catalog = modules.is_enabled("catalog") and access.has_perm(request.actor, "catalog.edit")
@@ -350,6 +356,7 @@ def line_edit(request, pk, kind=None, line_pk=None):
                     form.cleaned_data["product"] = product
                     note = f"Added “{product}” to the catalog."
                 built = form.build(revision, line)
+                built.attention = ""  # saved by someone who's seen it: corrected
                 services.save_line(built)
                 if form.cleaned_data.get("save_to_catalog"):
                     product, created = catalog.save_adhoc(
@@ -372,7 +379,14 @@ def line_edit(request, pk, kind=None, line_pk=None):
             return redirect(revision)
     title = f"{'Edit' if line else 'Add'} {QuoteLine.Kind(kind).label.lower()} — {revision}"
     return render(
-        request, "quotes/line_form.html", {"form": form, "title": title, "revision": revision}
+        request,
+        "quotes/line_form.html",
+        {
+            "form": form,
+            "title": title,
+            "revision": revision,
+            "problems": services.line_problems([line]).get(line.pk, []) if line else [],
+        },
     )
 
 
@@ -439,6 +453,7 @@ def estimate(request, pk, key, line_pk=None):
     picked = from_files.offer(request, estimator, revision.quote.job, revision.quote)
     initial = picked.initial or (line.inputs if line else None)
     form = form_class(request.POST or None, initial=initial)
+    keep_choices(form, line.inputs if line else None)
     price_form = ManualPriceFields(
         request.POST or None, initial=ManualPriceFields.manual_initial(line)
     )
@@ -467,6 +482,7 @@ def estimate(request, pk, key, line_pk=None):
             "preview": preview,
             "can_costs": access.has_perm(request.actor, "core.see_costs"),
             "from_file": picked,
+            "problems": services.line_problems([line]).get(line.pk, []) if line else [],
         },
     )
 

@@ -29,6 +29,7 @@ from django import forms
 
 from trammel.core import units
 from trammel.core.money import plain_decimal, round_money
+from trammel.shop.forms import MaterialChoiceField
 from trammel.shop.models import Machine, Material
 
 D = Decimal
@@ -131,7 +132,7 @@ class _Builder:
         self._add(
             "labor",
             label,
-            f"{hours.normalize():f} h × {self.rates.labor.normalize():f}/h",
+            f"{_n(hours)} h × {self.rates.labor.normalize():f}/h",
             amount,
             amount,
             hours=str(plain_decimal(hours)),
@@ -145,7 +146,7 @@ class _Builder:
         self._add(
             "machine",
             f"{label} — {machine}",
-            f"{hours.normalize():f} h × {machine.hourly_rate.normalize():f}/h",
+            f"{_n(hours)} h × {machine.hourly_rate.normalize():f}/h",
             hours * machine.cost_rate,
             amount,
             # How long and on which machine, so the quote shows production time.
@@ -163,7 +164,7 @@ class _Builder:
             self._add(
                 "other",
                 "Shop overhead",
-                f"{self.hours.normalize():f} h × {self.rates.overhead.normalize():f}/h",
+                f"{_n(self.hours)} h × {self.rates.overhead.normalize():f}/h",
                 amount,
                 amount,
             )
@@ -178,6 +179,33 @@ def _materials(*categories):
 def _machines(*kinds):
     qs = Machine.objects.filter(is_active=True)
     return qs.filter(kind__in=kinds) if kinds else qs
+
+
+def keep_choices(form: forms.Form, values: dict | None) -> forms.Form:
+    """A line being edited keeps what it was made with (0.12.4): each menu also
+    offers the line's own choice, so a material or machine archived since, or a
+    material of a kind its estimator no longer lists, stays on the line and
+    can be chosen again. A cut list's rows keep theirs the same way."""
+    if not values:
+        return form
+
+    def widen(menu, pks):
+        pks = {str(pk) for pk in pks if pk}
+        if pks and isinstance(menu, forms.ModelChoiceField):
+            model = menu.queryset.model
+            # Deleted since (still in the trash) too: the line is the record.
+            kept = getattr(model, "all_objects", model._default_manager).filter(pk__in=pks)
+            menu.queryset = menu.queryset | kept
+
+    for name, menu in form.fields.items():
+        widen(menu, [values.get(name)])
+    for name, rows in vars(form).items():
+        if isinstance(rows, forms.BaseFormSet) and isinstance(values.get(name), list):
+            given = [v for v in values[name] if isinstance(v, dict)]
+            for row in rows.forms:
+                for row_name, menu in row.fields.items():
+                    widen(menu, [v.get(row_name) for v in given])
+    return form
 
 
 def _dec(**kw):
@@ -264,6 +292,21 @@ class Estimator:
     name = ""
     description = ""
 
+    #: The material categories its material menu lists unless Quote settings
+    #: say otherwise (0.12.4). Empty: not the shop's choice (the generic
+    #: estimator lists everything, 3D printing filament).
+    material_categories: tuple[str, ...] = ()
+
+    def categories(self) -> list[str]:
+        """The categories its material menu lists: the shop's choice, else its own."""
+        from .models import QuoteSettings
+
+        chosen = (QuoteSettings.load().estimator_materials or {}).get(self.key)
+        return list(chosen or self.material_categories)
+
+    def materials(self):
+        return _materials(*self.categories())
+
     def form_class(self) -> type[forms.Form]:
         raise NotImplementedError
 
@@ -308,7 +351,7 @@ class GenericEstimator(Estimator):
         class GenericForm(forms.Form):
             description = forms.CharField(max_length=300)
             quantity = _dec(label="Quantity (pieces)", min_value=1, initial=1, required=True)
-            material = forms.ModelChoiceField(_materials(), required=False)
+            material = MaterialChoiceField(_materials(), required=False)
             material_quantity = _dec(label="Material per piece")
             material_unit = forms.ChoiceField(
                 choices=[("", "— material's own unit —"), *units.UNIT_CHOICES], required=False
@@ -487,10 +530,35 @@ LENGTH_UNITS = [("in", "in"), ("ft", "ft"), ("mm", "mm")]
 SQUARE = {"in": "sq_in", "ft": "sq_ft", "mm": "sq_mm"}
 
 
+def _laser_area(material, area: Decimal, area_unit: str) -> tuple[Decimal, str, str] | None:
+    """An area of `material` as the quantity to price: (quantity, unit, note).
+    The area itself when it converts (sheet goods with a size); for strip
+    counted by length, the length that area takes at its width (2 in² of 1 in
+    brass strip is 2 in), so a work order plans what's cut. None when neither."""
+    if area_unit in material.convertible_units():
+        return area, area_unit, ""
+    if not (
+        units.get(material.unit).dimension == "length"
+        and material.width
+        and material.dimension_unit
+    ):
+        return None
+    mm = units.canonical(area, area_unit) / units.canonical(material.width, material.dimension_unit)
+    note = (
+        f"{_n(area)} {units.get(area_unit).label} at "
+        f"{material.dimension_label(material.width)} "
+        f"{units.get(material.dimension_unit).label} wide"
+    )
+    return units.convert(mm, "mm", material.unit), material.unit, note
+
+
 class LaserEstimator(Estimator):
     key = "laser"
     name = "Laser cutting / engraving"
-    description = "Material by sheet or area, cut and engrave time, machine rate."
+    description = "Material by area or whole pieces, cut and engrave time, machine rate."
+    #: What a laser cuts or engraves: sheet goods, metal stock (brass strip),
+    #: lumber, hardware and blanks (a tumbler); not filament or finishes.
+    material_categories = ("sheet", "metal", "lumber", "hardware", "other")
 
     def form_class(self):
         class LaserForm(Sectioned, forms.Form):
@@ -518,13 +586,19 @@ class LaserEstimator(Estimator):
                 required=False,
                 help_text="For the cut length and the engraving's size; speeds per minute.",
             )
-            material = forms.ModelChoiceField(
-                _materials("sheet"), required=False, help_text="Leave blank for customer-supplied."
+            material = MaterialChoiceField(
+                self.materials(),
+                required=False,
+                help_text="Leave blank for customer-supplied. Priced by area when it has a "
+                "size, or for strip counted by length, a width; otherwise give whole pieces.",
             )
             area = _dec(label="Material area per piece")
             area_unit = forms.ChoiceField(choices=AREA_UNITS, initial="sq_in")
+            # "sheets" from before any material but sheet goods was offered.
             sheets = _dec(
-                label="…or whole sheets (total)", help_text="Used instead of area when given."
+                label="…or whole pieces (total)",
+                help_text="Sheets, sticks or blanks, in the material's own unit. Used instead "
+                "of area when given.",
             )
             waste_pct = _dec(label="Waste allowance (%)", initial=15, max_value=100)
             cut_minutes = _dec(label="Cut minutes per piece")
@@ -556,13 +630,14 @@ class LaserEstimator(Estimator):
                     material
                     and not data.get("sheets")
                     and data.get("area")
-                    and material.sheet_area_sq_mm is None
-                    and material.unit == "sheet"
+                    and _laser_area(material, data["area"], data.get("area_unit") or "sq_in")
+                    is None
                 ):
                     self.add_error(
                         "area",
-                        "This material has no sheet size; enter whole "
-                        "sheets instead, or give the material its size.",
+                        f"{material} can't be priced by area: enter whole pieces instead, "
+                        "or give the material its size (its width, for stock counted by "
+                        "length).",
                     )
                 if data.get("cut_length") and not data.get("cut_speed"):
                     self.add_error("cut_speed", "Give the cut speed for the cut length.")
@@ -584,20 +659,14 @@ class LaserEstimator(Estimator):
         material = data.get("material")
         if material:
             if data.get("sheets"):
-                b.material(
-                    material,
-                    data["sheets"],
-                    "sheet" if material.unit == "sheet" else material.unit,
-                    label="Material (sheets)",
-                )
+                b.material(material, data["sheets"], material.unit, label="Material (pieces)")
             elif data.get("area"):
                 waste = 1 + (data.get("waste_pct") or ZERO) / 100
-                b.material(
-                    material,
-                    data["area"] * qty * waste,
-                    data["area_unit"],
-                    label="Material (incl. waste)",
-                )
+                priced = _laser_area(material, data["area"] * qty * waste, data["area_unit"])
+                if priced is None:  # its size changed since: as before, refused
+                    priced = (data["area"] * qty * waste, data["area_unit"], "")
+                amount, unit, note = priced
+                b.material(material, amount, unit, label="Material (incl. waste)", note=note)
         per_piece = (data.get("cut_minutes") or ZERO) + (data.get("engrave_minutes") or ZERO)
         if data.get("cut_length") and data.get("cut_speed"):
             per_piece += data["cut_length"] / data["cut_speed"]
@@ -622,13 +691,14 @@ class LaserEstimator(Estimator):
         if takeoff.cut_length:
             out["cut_length"] = _from_mm(takeoff.cut_length, unit)
             out["pierces"] = takeoff.pierces or 0
-        if material := _sheet_material(takeoff, _materials("sheet")):
+        if material := _sheet_material(takeoff, self.materials()):
             out["material"] = material
         return out
 
 
 class CuttingEstimator(Estimator):
     key = "cutting"
+    material_categories = ("sheet", "metal")
     name = "Profile cutting (plasma, CNC, laser)"
     description = (
         "Parts cut from sheet or plate: material by the part's rectangle, cutting priced by "
@@ -640,8 +710,8 @@ class CuttingEstimator(Estimator):
             description = forms.CharField(max_length=300)
             quantity = _dec(label="Quantity (pieces)", min_value=1, initial=1, required=True)
             machine = forms.ModelChoiceField(_machines("plasma", "cnc", "laser"))
-            material = forms.ModelChoiceField(
-                _materials("sheet", "metal"),
+            material = MaterialChoiceField(
+                self.materials(),
                 required=False,
                 help_text="Leave blank for customer-supplied.",
             )
@@ -716,7 +786,7 @@ class CuttingEstimator(Estimator):
             "cut_length": _from_mm(takeoff.cut_length, unit),
             "pierces": takeoff.pierces or 0,
         }
-        if material := _sheet_material(takeoff, _materials("sheet", "metal")):
+        if material := _sheet_material(takeoff, self.materials()):
             out["material"] = material
         return out
 
@@ -728,6 +798,7 @@ class MetalFabEstimator(Estimator):
     part's flat pattern or a DXF fills it in."""
 
     key = "metal"
+    material_categories = ("sheet", "metal")
     name = "Metal fabrication (cut, bend, weld, finish)"
     description = (
         "A sheet metal part: material from its blank, cutting by time or length, bends on a "
@@ -795,8 +866,8 @@ class MetalFabEstimator(Estimator):
                 label="Blank area",
                 help_text="Its own area, less holes: for its weight. Left at 0, the rectangle's.",
             )
-            material = forms.ModelChoiceField(
-                _materials("sheet", "metal"),
+            material = MaterialChoiceField(
+                self.materials(),
                 required=False,
                 help_text="Leave blank for customer-supplied. Priced by the blank's rectangle: "
                 "a sheet by its size, metal bought by weight by its thickness and density.",
@@ -981,7 +1052,7 @@ class MetalFabEstimator(Estimator):
             out["finish_area"] = _area_from_mm2(takeoff.surface, unit)
         elif takeoff.area:
             out["finish_area"] = _area_from_mm2(2 * takeoff.area, unit)
-        if material := _sheet_material(takeoff, _materials("sheet", "metal")):
+        if material := _sheet_material(takeoff, self.materials()):
             out["material"] = material
         return out if len(out) > 1 else {}
 
@@ -1042,6 +1113,7 @@ class WoodEstimator(Estimator):
     surface area, machine time, labor and hardware."""
 
     key = "wood"
+    material_categories = ("lumber", "sheet")
     name = "Woodworking (cut list)"
     description = (
         "A cut list of parts: lumber by the board foot or length and sheet goods by area, "
@@ -1049,7 +1121,7 @@ class WoodEstimator(Estimator):
     )
 
     def form_class(self):
-        materials = _materials("lumber", "sheet")
+        materials = self.materials()
 
         class PartForm(forms.Form):
             count = forms.IntegerField(label="Count", min_value=1)
@@ -1057,7 +1129,7 @@ class WoodEstimator(Estimator):
             length = LengthField(label="Length", required=True)
             width = LengthField(label="Width", required=True)
             thickness = LengthField(label="Thickness")
-            material = forms.ModelChoiceField(
+            material = MaterialChoiceField(
                 materials, label="Material", required=False, empty_label="— none —"
             )
 

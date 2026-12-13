@@ -416,6 +416,52 @@ def test_api_receive_lots_and_use_a_lot(client, admin, screws, shelf, wo):
     assert response.status_code == 422
 
 
+@pytest.mark.django_db
+def test_api_sets_up_stock_for_a_material(client, admin, shelf):
+    """What a material's stock settings do on its page, through the API (0.12.4)."""
+    from trammel.accounts.models import ApiKey
+    from trammel.core import access
+
+    _key, raw = ApiKey.issue(
+        admin, "Test client", sorted(access.permissions_of(access.as_actor(admin)))
+    )
+    auth = {"HTTP_AUTHORIZATION": f"Bearer {raw}", "content_type": "application/json"}
+    tube = Material.objects.create(name="Brass tube 1/8", category="metal", unit="in")
+    receipt = {"material": str(tube.pk), "quantity": "12", "total_cost": "1.00"}
+    assert client.post("/api/v1/stock/receive", receipt, **auth).status_code == 422  # untracked
+
+    response = client.post(
+        "/api/v1/stock/locations", {"name": "Tube rack", "parent": str(shelf.parent.pk)}, **auth
+    )
+    assert response.status_code == 201, response.content
+    rack = response.json()
+    assert rack["path"] == "Rack A / Tube rack"
+
+    url = f"/api/v1/stock/items/{tube.pk}"
+    response = client.put(url, {"min_quantity": "24", "default_location": rack["id"]}, **auth)
+    assert response.status_code == 200, response.content
+    item = response.json()
+    assert item["tracked"] and item["min_quantity"] == "24.0000"
+    assert item["default_location"] == rack["id"]
+    # Left out, a setting keeps what it had.
+    item = client.put(url, {"reorder_quantity": "36"}, **auth).json()
+    assert item["min_quantity"] == "24.0000" and item["reorder_quantity"] == "36.0000"
+    assert item["default_location"] == rack["id"]
+
+    response = client.post("/api/v1/stock/receive", receipt, **auth)
+    assert response.status_code == 201, response.content
+    assert response.json()["location"] == rack["id"]
+    # In stock, it can't stop being tracked.
+    response = client.put(url, {"tracked": False}, **auth)
+    assert response.status_code == 422 and "still in stock" in response.content.decode()
+
+    clerk = make_user("clerk@example.com", "stock.view", "stock.edit", "shop.view")
+    _key, raw = ApiKey.issue(clerk, "Clerk", sorted(access.permissions_of(access.as_actor(clerk))))
+    response = client.put(url, {"tracked": True}, HTTP_AUTHORIZATION=f"Bearer {raw}",
+                          content_type="application/json")  # fmt: skip
+    assert response.status_code == 403
+
+
 MATERIAL = {
     "name": "Brass hinge 2 in",
     "category": "hardware",

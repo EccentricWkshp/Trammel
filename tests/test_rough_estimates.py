@@ -11,8 +11,10 @@ from tests.conftest import make_user
 from tests.test_quotes import laser, ply, rates  # noqa: F401 — fixtures
 from trammel.core import audit
 from trammel.core.access import SYSTEM
+from trammel.core.lifecycle import TransitionError
 from trammel.customers.models import Customer
 from trammel.quotes import rough as service
+from trammel.quotes import services as quotes
 from trammel.quotes.models import QuoteLine, QuoteSettings, RoughEstimate
 from trammel.quotes.rough import friendly_range
 
@@ -136,11 +138,86 @@ def test_a_walk_in_and_an_archived_material(rough, laser, ply):  # noqa: F811
     with audit.acting_as(SYSTEM):
         revision = service.to_quote(rough, title="Coasters")
     assert revision.quote.job.customer.is_placeholder
-    # Its material is gone from the estimator, so it's carried over at its price.
-    (line,) = revision.lines.all()
-    assert (line.kind, line.line_total) == (QuoteLine.Kind.ADHOC, D("160.00"))
     rough.refresh_from_db()
     assert rough.customer is None
+    # Archived since: the line keeps it, estimated at the quote's rates, and
+    # says to correct it; the quote can't be sent until it is (0.12.4).
+    (line,) = revision.lines.all()
+    assert (line.kind, line.inputs["material"]) == (QuoteLine.Kind.ESTIMATE, str(ply.pk))
+    assert line.attention == ""
+    problems = quotes.line_problems([line])[line.pk]
+    assert problems == [
+        "Birch ply is archived: choose what's available now, or bring it back, before sending"
+    ]
+    with pytest.raises(TransitionError) as caught:
+        quotes.send(revision, actor=SYSTEM)
+    assert any("Birch ply is archived" in p for p in caught.value.problems)
+    # Brought back, nothing to correct.
+    ply.is_active = True
+    ply.save()
+    assert quotes.line_problems([line]) == {}
+
+
+@pytest.mark.django_db
+def test_a_line_whose_estimate_no_longer_works_is_marked(admin_client, rough, laser, ply):  # noqa: F811
+    _add_laser(rough, laser, ply)
+    line = rough.lines.get()
+    line.inputs = {**line.inputs, "material": "01a00000-0000-7000-8000-000000000000"}  # purged
+    line.save(update_fields=["inputs"])
+    with audit.acting_as(SYSTEM):
+        revision = service.to_quote(rough, title="Coasters")
+    (carried,) = revision.lines.all()
+    assert (carried.kind, carried.line_total) == (QuoteLine.Kind.ADHOC, D("160.00"))
+    assert carried.attention.startswith("Carried over from the rough estimate at its price")
+    assert "material no longer hold" in carried.attention
+    page = admin_client.get(revision.get_absolute_url()).content.decode()
+    assert "1 line must be corrected before this quote can be sent" in page
+    assert "Correct before sending" in page
+    with pytest.raises(TransitionError):
+        quotes.send(revision, actor=SYSTEM)
+    # Edited by someone who's seen it: corrected, and it can be sent.
+    url = f"/quotes/r/{revision.pk}/lines/{carried.pk}/"
+    assert "Carried over from the rough estimate" in admin_client.get(url).content.decode()
+    response = admin_client.post(
+        url,
+        {"description": "Coasters", "quantity": "10", "unit": "each", "unit_price": "16",
+         "unit_cost": "10", "discount_pct": "0"},
+    )  # fmt: skip
+    assert response.status_code == 302, response.content.decode()[:3000]
+    carried.refresh_from_db()
+    assert carried.attention == "" and quotes.line_problems([carried]) == {}
+    quotes.send(revision, actor=SYSTEM)
+
+
+@pytest.mark.django_db
+def test_draft_flags_a_gone_material(admin_client, rates, laser, ply, customer):  # noqa: F811
+    from tests.test_quotes import add
+    from trammel.jobs import services as jobs
+    from trammel.jobs.models import Job
+
+    revision = quotes.create_quote(jobs.create_job(Job(title="Sign", customer=customer)))
+    line = add(revision, "material", material=str(ply.pk), quantity="1", unit="sheet")
+    laser.is_active = False  # not on this line: no matter
+    laser.save()
+    assert quotes.line_problems([line]) == {}
+    ply.delete()  # to the trash
+    line.refresh_from_db()
+    assert quotes.line_problems([line])[line.pk][0].startswith("Birch ply was deleted")
+    data = admin_client.get(f"/api/v1/quotes/{revision.pk}").json()
+    assert data["lines"][0]["problems"][0].startswith("Birch ply was deleted")
+
+
+@pytest.mark.django_db
+def test_a_line_keeps_its_archived_material(admin_client, rough, laser, ply):  # noqa: F811
+    line = _add_laser(rough, laser, ply)
+    ply.is_active = False
+    ply.save()
+    url = f"/quotes/rough-estimates/{rough.pk}/estimate/laser/{line.pk}/"
+    assert f'value="{ply.pk}" selected' in admin_client.get(url).content.decode()
+    response = admin_client.post(url, {**_laser(laser, ply), "cut_minutes": "4", "add": "1"})
+    assert response.status_code == 302
+    line.refresh_from_db()
+    assert line.inputs["material"] == str(ply.pk) and line.inputs["cut_minutes"] == "4"
 
 
 @pytest.mark.django_db

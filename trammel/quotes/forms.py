@@ -8,6 +8,7 @@ from django.db.models import Q
 from trammel.catalog.models import Product
 from trammel.core import units
 from trammel.core.money import MoneyInput
+from trammel.shop.forms import MaterialChoiceField
 from trammel.shop.models import Machine, Material
 from trammel.tax.models import TaxCategory
 
@@ -358,7 +359,7 @@ class MachineLineForm(_LineForm):
 
 
 class MaterialLineForm(_LineForm):
-    material = forms.ModelChoiceField(Material.objects.filter(is_active=True))
+    material = MaterialChoiceField(Material.objects.filter(is_active=True))
     quantity = _qty()
     unit = forms.ChoiceField(
         choices=[("", "— material's own unit —"), *units.UNIT_CHOICES], required=False
@@ -496,14 +497,45 @@ class QuoteSettingsForm(forms.ModelForm):
         field.choices = [(k, ESTIMATORS[k].name) for k in self._choosable]
         off = set(self.instance.estimators_off or ())
         field.initial = [k for k in self._choosable if k not in off]
+        # Which materials each estimator with a material menu lists (0.12.4).
+        chosen = self.instance.estimator_materials or {}
+        self._material_fields = {}
+        for key, estimator in ESTIMATORS.items():
+            if not estimator.material_categories:
+                continue
+            name = f"materials_{key}"
+            self.fields[name] = forms.MultipleChoiceField(
+                label=f"{estimator.name}: materials offered",
+                choices=Material.Category.choices,
+                widget=forms.CheckboxSelectMultiple,
+                initial=list(chosen.get(key) or estimator.material_categories),
+                required=False,
+                help_text="Its material menu lists materials of these kinds, grouped by kind. "
+                "None checked: the kinds it starts with.",
+            )
+            self._material_fields[key] = name
         # Shown first: what the shop does decides what the rest is for.
-        self.order_fields(["estimators", *self.Meta.fields])
+        self.order_fields(["estimators", *self._material_fields.values(), *self.Meta.fields])
 
     def save(self, commit=True):
+        from .estimators import ESTIMATORS
+
         on = set(self.cleaned_data.get("estimators") or ())
         # Keys no longer built in stay as they were; the rest follow the boxes.
         kept = [k for k in self.instance.estimators_off or () if k not in self._choosable]
         self.instance.estimators_off = kept + [k for k in self._choosable if k not in on]
+        # Kept only where it differs from the estimator's own choice.
+        materials = {
+            k: v
+            for k, v in (self.instance.estimator_materials or {}).items()
+            if k not in self._material_fields
+        }
+        order = [code for code, _ in Material.Category.choices]
+        for key, name in self._material_fields.items():
+            picked = sorted(self.cleaned_data.get(name) or (), key=order.index)
+            if picked and set(picked) != set(ESTIMATORS[key].material_categories):
+                materials[key] = picked
+        self.instance.estimator_materials = materials
         return super().save(commit)
 
 

@@ -6,9 +6,11 @@ import datetime as dt
 from decimal import Decimal
 from uuid import UUID
 
+from django.core.exceptions import ValidationError
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from ninja import Router, Schema, Status
+from pydantic import Field
 
 from trammel.core import access
 from trammel.shop.models import Material, Vendor
@@ -138,6 +140,24 @@ class CountIn(Schema):
     note: str = ""
 
 
+class TrackingIn(Schema):
+    """A material's stock settings, as on its page (0.12.4). Left out, a
+    setting keeps what it had; a material not yet set up starts tracked."""
+
+    tracked: bool = True
+    #: Restock when this much is left, and how much to buy: in its stock unit.
+    min_quantity: Decimal | None = Field(default=None, ge=0)
+    reorder_quantity: Decimal | None = Field(default=None, ge=0)
+    #: Where new stock goes unless a receipt says otherwise.
+    default_location: UUID | None = None
+
+
+class LocationIn(Schema):
+    name: str
+    parent: UUID | None = None
+    notes: str = ""
+
+
 class LotActionIn(Schema):
     quantity: Decimal
     unit: str = ""
@@ -163,10 +183,46 @@ def list_locations(request):
     return Location.objects.all()
 
 
+@router.post("/locations", response={201: LocationOut})
+def create_location(request, payload: LocationIn):
+    access.require(request.actor, "stock.manage")
+    parent = _location(payload.parent)
+    return Status(
+        201,
+        services.save_location(Location(name=payload.name, parent=parent, notes=payload.notes)),
+    )
+
+
 @router.get("/items", response=list[ItemOut])
 def list_items(request):
     _view(request)
     return services.items_with_totals().order_by("material__name")
+
+
+@router.put("/items/{material_id}", response=ItemOut)
+def set_tracking(request, material_id: UUID, payload: TrackingIn):
+    """Track a material in stock, or stop, with its restock levels and where
+    its stock goes: what its page's stock settings do (0.12.4)."""
+    access.require(request.actor, "stock.manage")
+    material = _material(request, material_id)
+    item = services.item_for(material)
+    sent = payload.model_fields_set
+    settings = {
+        "tracked": payload.tracked,
+        "min_quantity": payload.min_quantity,
+        "reorder_quantity": payload.reorder_quantity,
+        "default_location": _location(payload.default_location),
+    }
+    if item is not None:
+        for field in settings:
+            if field not in sent:
+                settings[field] = getattr(item, field)
+    location = settings["default_location"]
+    current = item.default_location_id if item is not None else None
+    if location is not None and not location.is_active and location.pk != current:
+        raise ValidationError({"default_location": ["That location is archived."]})
+    services.set_tracking(material, **settings)
+    return services.items_with_totals().get(material=material)
 
 
 @router.get("/lots", response=list[LotOut])

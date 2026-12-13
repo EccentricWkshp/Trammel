@@ -86,6 +86,7 @@
     <span class="muted small">Adds a rush fee line, from this {{ quote.noun }}'s rush rates. Approved with it, the job becomes Rush and the schedule plans it first; offer the line as an option to let the customer choose.</span>{% endif %}
   </form>
   {% endif %}
+  {% if problem_count %}<aside class="callout warn" role="status"><p>{{ problem_count }} line{{ problem_count|pluralize }} must be corrected before this {{ quote.noun }} can be sent; each says why.</p></aside>{% endif %}
   <div class="table-wrap">
   <table class="lines">
     <thead><tr><th scope="col">Description</th><th scope="col" class="num">Qty</th><th scope="col" class="num">Unit price</th><th scope="col" class="num">Amount</th>{% if can_costs %}<th scope="col" class="num">Cost</th>{% endif %}{% if can_edit %}<th scope="col"><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
@@ -94,6 +95,7 @@
       <tr{% if not line.included %} class="left-out"{% endif %}>
         <td>{{ line.description|linebreaksbr }} <span class="badge">{{ line.get_kind_display }}</span>
           {% if line.is_optional %}<span class="badge choice">Option{% if revision.status == "approved" %}{% if line.included %}, added{% else %}, not added{% endif %}{% endif %}</span>{% elif line.is_alternate %}<span class="badge choice">{{ line.group }}{% if line.included %}{% if revision.status == "approved" %}, chosen{% else %}, default{% endif %}{% else %}, alternative{% endif %}</span>{% endif %}
+          {% for p in line.problems %}<p class="error small"><span class="badge warn">Correct before sending</span> {{ p }}.</p>{% endfor %}
           {% if line.discount_pct %}<span class="muted">({{ line.discount_pct|floatformat:"-3" }}% off)</span>{% endif %}
           {% if line.price_is_manual %}<div class="manual-price"><span class="badge">Manual price</span> <span class="muted">calculated {{ line.calculated_unit_price|money }} · {{ line.price_note }}</span></div>{% endif %}
           {% if line.breakdown %}

@@ -128,5 +128,6 @@ def test_add_buttons_come_before_the_lines(admin_client, revision):  # noqa: F81
     assert page.index('class="add-lines"') < page.index('<table class="lines"')
 
 
+@pytest.mark.django_db  # its material menu follows Quote settings (0.12.4)
 def test_estimators_are_unchanged_by_the_price_form():
     assert "manual_price" not in ESTIMATORS["laser"].form_class()().fields

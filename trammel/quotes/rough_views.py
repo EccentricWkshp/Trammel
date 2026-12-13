@@ -13,7 +13,7 @@ from trammel.core.web import paginate, permission_required
 
 from . import from_files
 from . import rough as service
-from .estimators import ESTIMATORS, is_offered, offered
+from .estimators import ESTIMATORS, is_offered, keep_choices, offered
 from .forms import AmountLineForm, CloseRoughForm, RoughEstimateForm, RoughQuoteForm
 from .models import RoughEstimate, RoughEstimateLine
 
@@ -156,6 +156,7 @@ def rough_estimator(request, pk, key, line_pk=None):
     picked = from_files.offer(request, estimator, rough)
     initial = picked.initial or (line.inputs if line else None)
     form = estimator.form_class()(request.POST or None, initial=initial)
+    keep_choices(form, line.inputs if line else None)
     preview = None
     if request.method == "POST" and form.is_valid():
         built = service.estimate_line(rough, key, form.cleaned_data)

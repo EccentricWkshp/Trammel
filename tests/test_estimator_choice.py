@@ -166,6 +166,144 @@ def test_a_line_made_before_still_edits(admin_client, revision, laser, ply):  # 
     assert line.inputs["cut_minutes"] == "12"
 
 
+# -- the materials each estimator offers (0.12.4) ----------------------------------------
+
+SETTINGS = {"validity_days": "30", "rough_low_pct": "10", "rough_high_pct": "25",
+            "weld_pricing": "time", "estimators": list(ESTIMATORS)[1:]}  # fmt: skip
+
+
+@pytest.mark.django_db
+def test_material_menus_are_grouped_by_kind(admin_client, revision, laser, ply):  # noqa: F811
+    from trammel.shop.models import Material
+
+    Material.objects.create(name="Brass strip", category="metal", unit="in")
+    Material.objects.create(name="PLA", category="filament", unit="kg")
+    page = admin_client.get(f"/quotes/r/{revision.pk}/estimate/laser/").content.decode()
+    menu = page[page.index('name="material"') :]
+    menu = menu[: menu.index("</select>")]
+    assert '<optgroup label="Sheet goods">' in menu and '<optgroup label="Metal stock">' in menu
+    assert menu.index("Sheet goods") < menu.index("Birch ply") < menu.index("Metal stock")
+    assert "PLA" not in menu
+    # The quote's material line lists everything, grouped too.
+    page = admin_client.get(f"/quotes/r/{revision.pk}/lines/new/material/").content.decode()
+    assert '<optgroup label="3D printing filament / resin">' in page
+    # One kind: no headings.
+    page = admin_client.get(f"/quotes/r/{revision.pk}/estimate/print3d/").content.decode()
+    assert "<optgroup" not in page and "PLA" in page
+
+
+@pytest.mark.django_db
+def test_the_shop_chooses_the_materials_an_estimator_offers(admin_client, laser, ply):  # noqa: F811
+    from trammel.shop.models import Material
+
+    strip = Material.objects.create(name="Brass strip", category="metal", unit="in")
+    choices = ESTIMATORS["laser"].form_class()().fields["material"].queryset
+    assert strip in choices and ply in choices
+    page = admin_client.get("/quotes/settings/").content.decode()
+    assert "Laser cutting / engraving: materials offered" in page
+    assert 'name="materials_generic"' not in page and 'name="materials_print3d"' not in page
+
+    response = admin_client.post(
+        "/quotes/settings/", {**SETTINGS, "materials_laser": ["sheet"]}
+    )  # fmt: skip
+    assert response.status_code == 302
+    assert QuoteSettings.load().estimator_materials == {"laser": ["sheet"]}
+    choices = ESTIMATORS["laser"].form_class()().fields["material"].queryset
+    assert strip not in choices and ply in choices
+    form = _laser_form(laser, material=str(strip.pk), sheets="1")
+    assert not form.is_valid() and "material" in form.errors
+    # Others keep their own: cutting still offers metal stock.
+    assert strip in ESTIMATORS["cutting"].form_class()().fields["material"].queryset
+
+    # The estimator's own kinds again, or none checked: nothing kept.
+    own = list(ESTIMATORS["laser"].material_categories)
+    admin_client.post("/quotes/settings/", {**SETTINGS, "materials_laser": own})
+    assert QuoteSettings.load().estimator_materials == {}
+    admin_client.post("/quotes/settings/", {**SETTINGS, "materials_wood": ["lumber", "metal"]})
+    assert QuoteSettings.load().estimator_materials == {"wood": ["lumber", "metal"]}
+    admin_client.post("/quotes/settings/", SETTINGS)
+    assert QuoteSettings.load().estimator_materials == {}
+
+
+@pytest.mark.django_db
+def test_a_line_keeps_its_material_and_machine(admin_client, revision, laser, ply):  # noqa: F811
+    """Archived since, or of a kind no longer offered: still the line's, and it
+    saves again as it was (0.12.4)."""
+    from trammel.shop.models import Material
+
+    strip = Material.objects.create(
+        name="Brass strip", category="metal", unit="each", unit_cost=D("12")
+    )
+    data = {
+        "description": "Tags",
+        "quantity": "2",
+        "material": str(strip.pk),
+        "sheets": "1",
+        "area_unit": "sq_in",
+        "machine": str(laser.pk),
+        "cut_minutes": "6",
+    }
+    form = ESTIMATORS["laser"].form_class()(data)
+    assert form.is_valid(), form.errors
+    line = services.save_estimate(services.estimate_line(revision, "laser", form.cleaned_data))
+    settings = QuoteSettings.load()
+    settings.estimator_materials = {"laser": ["sheet"]}
+    settings.save()
+    laser.is_active = False
+    laser.save()
+
+    url = f"/quotes/r/{revision.pk}/estimate/laser/{line.pk}/"
+    page = admin_client.get(url).content.decode()
+    assert f'value="{strip.pk}" selected' in page and f'value="{laser.pk}" selected' in page
+    response = admin_client.post(url, {**data, "cut_minutes": "12", "add": "1"})
+    assert response.status_code == 302
+    line.refresh_from_db()
+    assert line.inputs["material"] == str(strip.pk) and line.inputs["cut_minutes"] == "12"
+    # A new line doesn't offer them.
+    page = admin_client.get(f"/quotes/r/{revision.pk}/estimate/laser/").content.decode()
+    assert str(strip.pk) not in page and str(laser.pk) not in page
+
+
+@pytest.mark.django_db
+def test_a_material_line_and_cut_list_row_keep_theirs(admin_client, revision):  # noqa: F811
+    from tests.test_quotes import add
+    from trammel.shop.models import Material
+
+    walnut = Material.objects.create(
+        name="Walnut 4/4", category="lumber", unit="board_ft", unit_cost=D("12")
+    )
+    line = add(revision, "material", material=str(walnut.pk), quantity="3", unit="board_ft")
+    rows = {"description": "Box", "quantity": "1", "part-TOTAL_FORMS": "1",
+            "part-INITIAL_FORMS": "0", "part-0-count": "2", "part-0-name": "Side",
+            "part-0-length": "12", "part-0-width": "4", "part-0-thickness": "3/4",
+            "part-0-material": str(walnut.pk), "lumber_waste_pct": "0",
+            "sheet_waste_pct": "0", "length_unit": "in", "coverage_unit": "sq_ft",
+            "coats": "1"}  # fmt: skip
+    form = ESTIMATORS["wood"].form_class()(rows)
+    assert form.is_valid(), form.errors
+    box = services.save_estimate(services.estimate_line(revision, "wood", form.cleaned_data))
+    walnut.is_active = False
+    walnut.save()
+
+    url = f"/quotes/r/{revision.pk}/lines/{line.pk}/"
+    assert f'value="{walnut.pk}" selected' in admin_client.get(url).content.decode()
+    response = admin_client.post(
+        url, {"description": line.description, "material": str(walnut.pk), "quantity": "4",
+              "unit": "board_ft", "discount_pct": "0"}
+    )  # fmt: skip
+    assert response.status_code == 302, response.content.decode()[:2000]
+    line.refresh_from_db()
+    assert line.material == walnut and line.quantity == D("4")
+
+    url = f"/quotes/r/{revision.pk}/estimate/wood/{box.pk}/"
+    page = admin_client.get(url).content.decode()
+    assert f'value="{walnut.pk}" selected' in page
+    response = admin_client.post(url, {**rows, "part-0-count": "4", "add": "1"})
+    assert response.status_code == 302
+    box.refresh_from_db()
+    assert box.inputs["parts"][0]["count"] == 4
+
+
 @pytest.mark.django_db
 def test_the_api_refuses_a_turned_off_estimator(admin_client, revision, laser):  # noqa: F811
     _turn_off("laser")

@@ -46,6 +46,10 @@ class QuoteSettings(SingletonModel):
     #: Estimator keys this shop doesn't use (0.12.1): not offered on quotes or
     #: rough estimates. Kept as those turned off, so a new estimator starts on.
     estimators_off = models.JSONField(default=list, blank=True)
+    #: The material categories an estimator's material menu lists, by its key
+    #: (0.12.4): {"laser": ["sheet", "metal"]}. Kept only where the shop chose
+    #: otherwise than the estimator's own, so an estimator left alone follows it.
+    estimator_materials = models.JSONField(default=dict, blank=True)
 
     class Meta:
         verbose_name = "quote settings"
@@ -137,6 +141,18 @@ def _has_lines(rev):
         yield "Set the date the quote is valid until."
 
 
+def _lines_ready(rev):
+    """Nothing on a line still to be corrected (0.12.4): an archived material
+    isn't assumed to be had because a quote names it."""
+    from .services import line_problems
+
+    lines = list(rev.lines.all())
+    problems = line_problems(lines)
+    for line in lines:
+        for problem in problems.get(line.pk, ()):
+            yield f"{line}: {problem}."
+
+
 def _mark_sent(rev, transition, actor):
     from django.utils import timezone
 
@@ -154,7 +170,7 @@ REVISION_LIFECYCLE = Lifecycle(
             Status.SENT,
             permission="quotes.edit",
             label="Mark as sent",
-            guards=(_has_lines,),
+            guards=(_has_lines, _lines_ready),
             after=(_mark_sent,),
         ),
         # Quotes and change orders are approved under different permissions;
@@ -424,6 +440,12 @@ class QuoteLine(models.Model):
         "shop.Material", null=True, blank=True, on_delete=models.PROTECT, related_name="+"
     )
     estimator = models.CharField(max_length=32, blank=True)
+    #: What needs correcting before the quote is sent, when it can't be seen
+    #: from the line itself (0.12.4): a rough estimate's line whose estimate
+    #: no longer works, carried over at its price. Saving the line clears it.
+    #: An archived material or machine is found as the line is shown instead
+    #: (services.line_problems).
+    attention = models.CharField(max_length=300, blank=True)
     inputs = models.JSONField(default=dict, blank=True)
     #: The visible cost breakdown (FR-QUO-2): rows of {label, detail, cost, price}.
     breakdown = models.JSONField(default=list, blank=True)
