@@ -57,6 +57,37 @@ def _sent(table, admin):
 
 
 @pytest.mark.django_db
+def test_a_line_is_duplicated_just_below_it(admin_client, table):
+    """0.12.5: a copy to change into a variation, without filling it in again."""
+    revision, lines = table
+    page = admin_client.get(revision.get_absolute_url()).content.decode()
+    assert page.count(">Duplicate</button>") == 4
+    url = f"/quotes/r/{revision.pk}/lines/{lines['build'].pk}/duplicate/"
+    assert admin_client.get(url).status_code == 405
+    assert admin_client.post(url).status_code == 302
+    order = [(x.description, x.included) for x in revision.lines.all()]
+    assert order == [
+        ("Build and finish", True),
+        ("Build and finish", True),
+        ("Walnut top", True),
+        ("Maple top", False),
+        ("Two benches", False),
+    ]
+    revision.refresh_from_db()
+    assert revision.lines_total == D("2800")
+    # An alternative's copy joins its group without becoming its choice.
+    copy = quotes.duplicate_line(lines["walnut"])
+    assert (copy.offer, copy.group, copy.included) == ("alternate", "Wood", False)
+    assert copy.unit_price == lines["walnut"].unit_price
+    revision.refresh_from_db()
+    assert revision.lines_total == D("2800")
+    # Sent, its lines are kept as they are.
+    quotes.send(revision, actor=None)
+    with pytest.raises(ValidationError):
+        quotes.duplicate_line(lines["build"])
+
+
+@pytest.mark.django_db
 def test_options_and_other_alternatives_stay_out_of_the_total(table):
     revision, lines = table
     assert lines["walnut"].group == "Wood"  # joined the group as it was first written

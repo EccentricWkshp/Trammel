@@ -120,6 +120,18 @@ def format_money_whole(amount: Decimal | None, locale: str = "en_US") -> str:
     )
 
 
+def format_rate(rate: Decimal, currency: str | None = None, locale: str = "en_US") -> str:
+    """An hourly rate as money: $90/h, $7.50/h, $2.125/h (cents only when it has them)."""
+    from babel.numbers import format_currency
+
+    if currency is None:
+        currency = _instance_currency()
+    pattern = "¤#,##0" if rate == rate.to_integral_value() else "¤#,##0.00##"
+    return (
+        format_currency(rate, currency, format=pattern, currency_digits=False, locale=locale) + "/h"
+    )
+
+
 def _instance_currency() -> str:
     from .models import BusinessProfile
 

@@ -132,7 +132,10 @@ def test_laser_estimator_breakdown(revision, laser, ply):
     assert rows["Material (incl. waste)"]["cost"] == "26.67"
     assert rows["Material (incl. waste)"]["price"] == "40.00"
     assert rows["Laser time — Laser"]["price"] == "90.00"  # 60 minutes at 90/h
+    # Rates read as money (0.12.5).
+    assert rows["Laser time — Laser"]["detail"] == "1 h × $90/h"
     assert rows["Setup / design"]["price"] == "30.00"
+    assert rows["Setup / design"]["detail"] == "0.5 h × $60/h"
     assert line.line_total == D("160.00") and line.unit_price == D("16.0000")
     assert line.split == {"materials": "40.00", "machine": "90.00", "labor": "30.00"}
 

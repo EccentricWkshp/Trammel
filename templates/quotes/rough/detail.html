@@ -57,6 +57,7 @@
         {% if can_edit %}
         <td class="row-actions">
           {% if line.is_amount %}<a href="{% url 'quotes:rough_amount' rough.pk line.pk %}">Edit</a>{% else %}<a href="{% url 'quotes:rough_estimator' rough.pk line.estimator line.pk %}">Edit</a>{% endif %}
+          <form method="post" action="{% url 'quotes:rough_line_duplicate' rough.pk line.pk %}" class="inline">{% csrf_token %}<button type="submit" class="linklike">Duplicate</button></form>
           <form method="post" action="{% url 'quotes:rough_line_delete' rough.pk line.pk %}" class="inline">{% csrf_token %}<button type="submit" class="linklike">Remove</button></form>
         </td>
         {% endif %}

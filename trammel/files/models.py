@@ -51,7 +51,14 @@ class Blob(models.Model):
 
     @property
     def is_previewable_inline(self) -> bool:
-        return self.kind in ("image", "pdf", "svg")
+        """Whether a browser shows the file itself: a PDF (an Illustrator file
+        saved with PDF content too), an SVG, or a JPEG, PNG and the like; not a
+        TIFF, Photoshop or HEIC picture, which opens as its preview instead."""
+        from .sniff import BROWSER_IMAGES
+
+        if self.kind == "image":
+            return self.mime in BROWSER_IMAGES
+        return self.kind == "svg" or self.mime == "application/pdf"
 
 
 class DocumentType(BaseModel):

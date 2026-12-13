@@ -189,13 +189,11 @@ def _parse(zf: zipfile.ZipFile, info, budget: list[int]) -> _ModelFile | None:
 
     if info.file_size > MAX_3MF_MODEL_BYTES:
         return None
+    from . import xmlguard
+
     with zf.open(info) as fh:
-        prolog = fh.read(64 * 1024)
-    # A 3MF model never declares a DOCTYPE; one that does could define
-    # entities to expand, so it isn't read at all.
-    root = re.search(rb"<[A-Za-z_]", prolog)
-    if root is None or b"<!DOCTYPE" in prolog[: root.start()].upper():
-        return None
+        if xmlguard.refused(fh):
+            return None
 
     unit = "millimeter"
     objects: dict = {}
@@ -205,7 +203,7 @@ def _parse(zf: zipfile.ZipFile, info, budget: list[int]) -> _ModelFile | None:
     components: list = []
     holder = None  # the element whose children are being read
     with zf.open(info) as fh:
-        for event, el in ET.iterparse(fh, events=("start", "end")):  # noqa: S314 — no DTD, above
+        for event, el in ET.iterparse(fh, events=("start", "end")):  # noqa: S314 — no DTD (xmlguard)
             tag = _local(el.tag)
             if event == "start":
                 if tag == "model":

@@ -27,6 +27,11 @@ urlpatterns = [
         "rough-estimates/<uuid:pk>/amount/<uuid:line_pk>/", rough.rough_amount, name="rough_amount"
     ),
     path(
+        "rough-estimates/<uuid:pk>/lines/<uuid:line_pk>/duplicate/",
+        rough.rough_line_duplicate,
+        name="rough_line_duplicate",
+    ),
+    path(
         "rough-estimates/<uuid:pk>/lines/<uuid:line_pk>/delete/",
         rough.rough_line_delete,
         name="rough_line_delete",
@@ -48,6 +53,11 @@ urlpatterns = [
     path("r/<uuid:pk>/rush/", views.rush, name="rush"),
     path("r/<uuid:pk>/lines/new/<str:kind>/", views.line_edit, name="line_create"),
     path("r/<uuid:pk>/lines/<uuid:line_pk>/", views.line_edit, name="line_edit"),
+    path(
+        "r/<uuid:pk>/lines/<uuid:line_pk>/duplicate/",
+        views.line_duplicate,
+        name="line_duplicate",
+    ),
     path("r/<uuid:pk>/lines/<uuid:line_pk>/delete/", views.line_delete, name="line_delete"),
     path("r/<uuid:pk>/lines/<uuid:line_pk>/offer/", views.line_offer, name="line_offer"),
     path("r/<uuid:pk>/estimate/<str:key>/", views.estimate, name="estimate"),

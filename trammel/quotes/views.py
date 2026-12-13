@@ -404,6 +404,23 @@ def line_delete(request, pk, line_pk):
 
 @permission_required("quotes.edit")
 @_handles_redirect
+@require_POST
+def line_duplicate(request, pk, line_pk):
+    revision = _draft(request, pk)
+    line = revision.lines.filter(pk=line_pk).first()
+    if line is None:
+        raise Http404
+    try:
+        copy = services.duplicate_line(line)
+    except ValidationError as exc:
+        messages.error(request, " ".join(exc.messages))
+    else:
+        messages.success(request, f"{copy.description} duplicated: the copy is just below it.")
+    return redirect(revision)
+
+
+@permission_required("quotes.edit")
+@_handles_redirect
 def line_offer(request, pk, line_pk):
     """Offer a line as included, optional, or an alternative (FR-QUO-11)."""
     revision = _draft(request, pk)

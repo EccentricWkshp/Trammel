@@ -205,6 +205,16 @@ def rough_amount(request, pk, line_pk=None):
 @permission_required(MANAGE)
 @require_POST
 @_handles_redirect
+def rough_line_duplicate(request, pk, line_pk):
+    rough = _open(request, pk)
+    copy = service.duplicate_line(get_object_or_404(RoughEstimateLine, pk=line_pk, rough=rough))
+    messages.success(request, f"{copy.description} duplicated: the copy is just below it.")
+    return redirect(rough)
+
+
+@permission_required(MANAGE)
+@require_POST
+@_handles_redirect
 def rough_line_delete(request, pk, line_pk):
     rough = _open(request, pk)
     service.delete_line(get_object_or_404(RoughEstimateLine, pk=line_pk, rough=rough))

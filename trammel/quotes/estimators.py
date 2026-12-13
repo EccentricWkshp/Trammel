@@ -28,7 +28,7 @@ from decimal import Decimal
 from django import forms
 
 from trammel.core import units
-from trammel.core.money import plain_decimal, round_money
+from trammel.core.money import format_rate, plain_decimal, round_money
 from trammel.shop.forms import MaterialChoiceField
 from trammel.shop.models import Machine, Material
 
@@ -132,7 +132,7 @@ class _Builder:
         self._add(
             "labor",
             label,
-            f"{_n(hours)} h × {self.rates.labor.normalize():f}/h",
+            f"{_n(hours)} h × {format_rate(self.rates.labor)}",
             amount,
             amount,
             hours=str(plain_decimal(hours)),
@@ -146,7 +146,7 @@ class _Builder:
         self._add(
             "machine",
             f"{label} — {machine}",
-            f"{_n(hours)} h × {machine.hourly_rate.normalize():f}/h",
+            f"{_n(hours)} h × {format_rate(machine.hourly_rate)}",
             hours * machine.cost_rate,
             amount,
             # How long and on which machine, so the quote shows production time.
@@ -164,7 +164,7 @@ class _Builder:
             self._add(
                 "other",
                 "Shop overhead",
-                f"{_n(self.hours)} h × {self.rates.overhead.normalize():f}/h",
+                f"{_n(self.hours)} h × {format_rate(self.rates.overhead)}",
                 amount,
                 amount,
             )

@@ -1,14 +1,18 @@
 """Previews of stored files (FR-DOC-4): a picture of what's in them, made in the
 background and shown as the file's thumbnail.
 
-* Images and PDFs: the image, or the PDF's first page.
+* Images and PDFs: the image, or the PDF's first page; an Illustrator file
+  saved with PDF content as that PDF (0.12.5).
 * DXF drawings: drawn as a vector SVG with ezdxf, black lines on white.
 * STL and 3MF models: a shaded picture of the mesh, seen from the front, right
   and above; a 3MF that carries its own thumbnail shows that instead. A model
   also gets its measurements and a compact mesh for the 3D viewer (`make`,
   meshes.py, 0.11.0).
-* LightBurn projects and G-code: the thumbnail the program saved in the file,
-  when there is one; no preview otherwise.
+* LightBurn projects: every page drawn, for a project with several
+  (lightburn.py, 0.12.5); otherwise the thumbnail LightBurn saved, or the
+  page drawn without one.
+* G-code: the thumbnail the slicer saved in the file, when there is one; no
+  preview otherwise.
 
 `render` returns (bytes, extension) or None when the file has nothing to show.
 Every reader caps what it will take in, so a hostile file can't exhaust memory.
@@ -29,9 +33,18 @@ THUMB_PX = 480
 #: Rendered models: big enough to open as the file's preview.
 MODEL_PX = 960
 #: The kinds that get a preview.
-KINDS = frozenset({"image", "pdf", "dxf", "stl", "3mf", "step", "lightburn", "gcode"})
+KINDS = frozenset(
+    {"image", "pdf", "illustrator", "dxf", "stl", "3mf", "step", "lightburn", "gcode"}
+)
 #: The kinds that are 3D models, opened in the viewer (0.11.0).
 MODEL_KINDS = frozenset({"stl", "3mf", "step"})
+
+#: The decoders a stored picture may reach: those of the pictures sniff.py
+#: knows, so a file can't steer Pillow to another (EPS, which would run
+#: Ghostscript, or a rarely used one). A picture saved inside a file (LightBurn,
+#: G-code, 3MF) is one of the web's.
+IMAGE_FORMATS = ("JPEG", "PNG", "GIF", "WEBP", "AVIF", "BMP", "ICO", "TIFF", "PSD")
+EMBEDDED_FORMATS = ("PNG", "JPEG", "WEBP", "GIF", "BMP")
 
 #: What making one preview may use, in a child process (core.limits, 0.10.6):
 #: room for a 2-million-triangle model (meshes.MAX_TRIANGLES), and time to
@@ -49,8 +62,15 @@ def render(kind: str, path: Path) -> tuple[bytes, str] | None:
     if kind == "image":
         from PIL import Image, ImageOps
 
-        with Image.open(path) as image:
+        with Image.open(path, formats=IMAGE_FORMATS) as image:
             return _webp(ImageOps.exif_transpose(image), THUMB_PX), "webp"
+    if kind == "illustrator":
+        # Saved with PDF content (Illustrator's default since CS): drawn as
+        # the PDF. An older PostScript one has no preview.
+        with path.open("rb") as fh:
+            if fh.read(5) != b"%PDF-":
+                return None
+        kind = "pdf"
     if kind == "pdf":
         import pypdfium2
 
@@ -70,7 +90,7 @@ def render(kind: str, path: Path) -> tuple[bytes, str] | None:
         made = make(kind, path)
         return made.picture if made else None
     if kind == "lightburn":
-        return _embedded(_lightburn_thumbnail(path))
+        return _lightburn(path)
     if kind == "gcode":
         return _embedded(_gcode_thumbnail(path))
     return None
@@ -109,7 +129,7 @@ def _embedded(data: bytes | None) -> tuple[bytes, str] | None:
     from PIL import Image
 
     try:
-        with Image.open(io.BytesIO(data)) as image:
+        with Image.open(io.BytesIO(data), formats=EMBEDDED_FORMATS) as image:
             image.load()
             return _webp(image.copy(), THUMB_PX), "webp"
     except Exception:  # noqa: BLE001 — a broken embedded picture is no preview
@@ -331,6 +351,22 @@ def _model(triangles, facing: int = 0) -> tuple[bytes, str] | None:
 # ---------------------------------------------------------------------------
 
 _LIGHTBURN_THUMB = re.compile(rb'<Thumbnail\s+Source="([A-Za-z0-9+/=\s]+)"')
+
+
+def _lightburn(path: Path) -> tuple[bytes, str] | None:
+    """A project with several pages, every page drawn (lightburn.py, 0.12.5);
+    one page, the thumbnail LightBurn saved, which shows its pictures and
+    fills too; without one, the page drawn."""
+    from . import lightburn
+
+    drawn = lightburn.svg(path, LIGHTBURN_SCAN_BYTES)
+    if drawn:
+        return drawn, "svg"
+    saved = _embedded(_lightburn_thumbnail(path))
+    if saved:
+        return saved
+    drawn = lightburn.svg(path, LIGHTBURN_SCAN_BYTES, single=True)
+    return (drawn, "svg") if drawn else None
 
 
 def _lightburn_thumbnail(path: Path) -> bytes | None:

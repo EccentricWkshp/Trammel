@@ -303,6 +303,34 @@ def test_closing_on_the_page(admin_client, rough):
 
 
 @pytest.mark.django_db
+def test_a_line_is_duplicated_just_below_it(admin_client, rough, laser, ply):  # noqa: F811
+    first = _add_laser(rough, laser, ply)
+    service.save_line(service.amount_line(rough, "Gift boxes", D("40")))
+    page = admin_client.get(rough.get_absolute_url()).content.decode()
+    assert "Duplicate" in page
+    url = f"/quotes/rough-estimates/{rough.pk}/lines/{first.pk}/duplicate/"
+    assert admin_client.get(url).status_code == 405
+    assert admin_client.post(url).status_code == 302
+    lines = list(rough.lines.all())
+    assert [line.description for line in lines] == ["Coasters", "Coasters", "Gift boxes"]
+    copy = lines[1]
+    assert copy.pk != first.pk and copy.inputs == first.inputs
+    assert (copy.line_total, copy.cost_total) == (first.line_total, first.cost_total)
+    assert copy.breakdown == first.breakdown and copy.split == first.split
+    rough.refresh_from_db()
+    assert rough.total == D("360.00")
+    # The copy edits on its own.
+    edit = f"/quotes/rough-estimates/{rough.pk}/estimate/laser/{copy.pk}/"
+    admin_client.post(edit, {**_laser(laser, ply, description="Trivets"), "add": "1"})
+    assert [line.description for line in rough.lines.all()] == ["Coasters", "Trivets", "Gift boxes"]
+    # Closed, it can't be duplicated.
+    with audit.acting_as(SYSTEM):
+        service.close(rough, "too_expensive")
+    admin_client.post(url)
+    assert rough.lines.count() == 3
+
+
+@pytest.mark.django_db
 def test_permissions(client, rough):
     viewer = make_user("view@example.com", "quotes.view_rough_estimates")
     client.force_login(viewer)

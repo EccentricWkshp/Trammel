@@ -194,10 +194,12 @@ def read_3mf(path: Path) -> Sliced | None:
             application = _3mf_application(zf)
     except zipfile.BadZipFile, OSError:
         return None
-    if b"<!DOCTYPE" in data[:4096].upper():
+    from . import xmlguard
+
+    if xmlguard.refused_bytes(data):
         return None  # entities could expand; slice_info never declares one
     try:
-        root = ET.fromstring(data)  # noqa: S314 — no DTD, above; size capped
+        root = ET.fromstring(data)  # noqa: S314 — no DTD (xmlguard); size capped
     except ET.ParseError:
         return None
     out = Sliced(slicer="OrcaSlicer" if "orca" in application.lower() else "Bambu Studio")

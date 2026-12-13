@@ -152,7 +152,7 @@ def test_a_cnc_program_has_nothing(tmp_path):
 def _sliced_3mf(plates, application="BambuStudio-01.09.07.52", doctype=False):
     xml = '<?xml version="1.0" encoding="UTF-8"?>'
     if doctype:
-        xml += '<!DOCTYPE config [<!ENTITY x "x">]>'
+        xml += samples.HIDES_DOCTYPE + '<!DOCTYPE config [<!ENTITY x "x">]>'
     xml += "<config><header>"
     xml += '<header_item key="X-BBL-Client-Type" value="slicer"/></header>'
     for i, (seconds, grams, objects) in enumerate(plates, 1):

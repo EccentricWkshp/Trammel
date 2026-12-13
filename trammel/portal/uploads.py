@@ -22,8 +22,8 @@ from .models import PortalSettings, Upload
 
 #: What customers can send: pictures, PDFs, drawings, laser files and models.
 #: Never G-code (it runs machines), archives or programs.
-KINDS = frozenset({"image", "pdf", "svg", "dxf", "lightburn", "stl", "3mf", "step"})
-KINDS_LABEL = "photos, PDFs, and SVG, DXF, LightBurn, STL, 3MF or STEP files"
+KINDS = frozenset({"image", "pdf", "illustrator", "svg", "dxf", "lightburn", "stl", "3mf", "step"})
+KINDS_LABEL = "photos, PDFs, and Illustrator, SVG, DXF, LightBurn, STL, 3MF or STEP files"
 #: Files in one send.
 PER_SEND = 10
 #: Files a customer can have waiting for review at once.

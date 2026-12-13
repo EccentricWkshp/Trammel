@@ -131,6 +131,33 @@ def save_line(line: RoughEstimateLine) -> RoughEstimateLine:
 
 
 @transaction.atomic
+def duplicate_line(line: RoughEstimateLine) -> RoughEstimateLine:
+    """A copy of the line just below it, to change into a variation of it."""
+    rough = line.rough
+    _editable(rough)
+    lines = list(rough.lines.all())
+    copy = RoughEstimateLine(
+        rough=rough,
+        estimator=line.estimator,
+        description=line.description,
+        quantity=line.quantity,
+        line_total=line.line_total,
+        cost_total=line.cost_total,
+        inputs=line.inputs,
+        breakdown=line.breakdown,
+        split=line.split,
+    )
+    at = next(i for i, other in enumerate(lines) if other.pk == line.pk) + 1
+    lines.insert(at, copy)
+    for i, each in enumerate(lines, start=1):
+        each.position = i * 10
+    copy.save()
+    RoughEstimateLine.objects.bulk_update([x for x in lines if x is not copy], ["position"])
+    recalculate(rough)
+    return copy
+
+
+@transaction.atomic
 def delete_line(line: RoughEstimateLine) -> None:
     rough = line.rough
     _editable(rough)

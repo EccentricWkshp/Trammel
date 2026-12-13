@@ -114,6 +114,7 @@
         <td class="row-actions">
           <a href="{% url 'quotes:line_edit' revision.pk line.pk %}">Edit</a>
           <a href="{% url 'quotes:line_offer' revision.pk line.pk %}">Offered as…</a>
+          {% if line.kind != "rush" %}<form method="post" action="{% url 'quotes:line_duplicate' revision.pk line.pk %}" class="inline">{% csrf_token %}<button type="submit" class="linklike">Duplicate</button></form>{% endif %}
           <form method="post" action="{% url 'quotes:line_delete' revision.pk line.pk %}" class="inline">{% csrf_token %}<button type="submit" class="linklike">Remove</button></form>
         </td>
         {% endif %}

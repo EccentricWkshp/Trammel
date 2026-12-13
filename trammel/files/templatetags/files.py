@@ -30,7 +30,7 @@ def file_preview(
     file's files:model address), a 3D model opens in the viewer (viewer.js)
     instead of as a picture; the picture stays the fallback."""
     blob = revision.blob
-    inline = blob.kind in ("image", "svg", "pdf")
+    inline = blob.is_previewable_inline
     return {
         "model": model if blob.kind in MODEL_KINDS else "",
         "model_info": json.dumps(blob.model) if model and blob.model else "",
@@ -41,7 +41,7 @@ def file_preview(
         "waiting": blob.thumb_state == "pending",
         "kind": blob.kind,
         "href": f"{file_url}?inline=1" if inline else thumb_url,
-        "lightbox": blob.kind != "pdf",
+        "lightbox": blob.mime != "application/pdf",
         "thumb": thumb_url,
         "status": status_url,
         "title": title,

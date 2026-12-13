@@ -3,7 +3,10 @@
   <h2>{{ title }}</h2>
   {% if links %}
   {% regroup links by document.doc_type as groups %}
+  {# Each type's files under its heading, the types side by side (0.12.5). #}
+  <div class="file-groups">
   {% for group in groups %}
+  <div class="file-group-box">
   {% if groups|length > 1 %}<h3 class="file-group">{{ group.grouper|default:"Other files" }}</h3>{% endif %}
   <ul class="file-grid">
     {% for link in group.list %}{% with doc=link.document rev=link.document.current %}
@@ -43,7 +46,9 @@
     </li>
     {% endwith %}{% endfor %}
   </ul>
+  </div>
   {% endfor %}
+  </div>
   {% else %}<p class="muted">No files.</p>{% endif %}
   {% if can_upload %}
   <form method="post" action="{% url 'files:attach' label target.pk %}" enctype="multipart/form-data" class="upload-row">

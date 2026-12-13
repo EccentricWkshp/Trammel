@@ -6,7 +6,7 @@
   <form method="post" action="{% url 'portal:send_files' %}" enctype="multipart/form-data" class="stack" novalidate>{% csrf_token %}
     {% if job %}<input type="hidden" name="job" value="{{ job.pk }}">{% endif %}
     <div class="field"><label for="send-files-input">Files</label>
-      <input type="file" id="send-files-input" name="files" multiple required accept=".jpg,.jpeg,.png,.gif,.webp,.heic,.pdf,.svg,.dxf,.lbrn,.lbrn2,.stl,.3mf,.step,.stp,image/*,application/pdf"></div>
+      <input type="file" id="send-files-input" name="files" multiple required accept=".jpg,.jpeg,.png,.gif,.webp,.heic,.tif,.tiff,.pdf,.ai,.svg,.dxf,.lbrn,.lbrn2,.stl,.3mf,.step,.stp,image/*,application/pdf"></div>
     <div class="field"><label for="send-note">A note about them (optional)</label>
       <textarea id="send-note" name="note" rows="2" maxlength="2000"></textarea></div>
     <div class="actions"><button type="submit" class="primary"{% if visitor.is_preview %} disabled{% endif %}>Send</button></div>

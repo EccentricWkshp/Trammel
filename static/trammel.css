@@ -429,6 +429,12 @@ details.lot-actions[open] { min-width: 16rem; }
 details.lot-actions form { margin-top: var(--space-2); }
 ul.columns { columns: 16rem; column-gap: var(--space-5); }
 h3.file-group { margin: var(--space-4) 0 var(--space-2); font-size: .95rem; color: var(--muted); }
+/* A record's files: each type's cards under its heading, the types side by
+   side and wrapping, so a few files of several types make one row (0.12.5). */
+.file-groups { display: flex; flex-wrap: wrap; align-items: flex-start; column-gap: 1.5rem; }
+.file-group-box { flex: 0 1 auto; max-width: 100%; }
+.file-group-box .file-grid { display: flex; flex-wrap: wrap; }
+.file-group-box .file-card { width: 13rem; }
 
 /* Quotes, invoices and other priced documents */
 .num { text-align: right; white-space: nowrap; }

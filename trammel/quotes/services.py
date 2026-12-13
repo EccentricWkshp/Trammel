@@ -297,6 +297,32 @@ def save_line(line: QuoteLine) -> QuoteLine:
 
 
 @transaction.atomic
+def duplicate_line(line: QuoteLine) -> QuoteLine:
+    """A copy of a draft's line just below it, priced as it is, to change into
+    a variation of it (0.12.5). An alternative's copy joins its group without
+    becoming its choice. The rush fee isn't copied: it's worked out from the
+    other lines, and there's one."""
+    revision = line.revision
+    if revision.status != S.DRAFT:
+        raise ValidationError("Lines can only be changed on a draft revision.")
+    if line.kind == QuoteLine.Kind.RUSH:
+        raise ValidationError("The rush fee is worked out from the other lines: it isn't copied.")
+    lines = list(revision.lines.exclude(kind=QuoteLine.Kind.RUSH))
+    copy = QuoteLine.objects.get(pk=line.pk)
+    copy.pk = None  # a new id, from the field's default
+    copy._state.adding = True
+    copy.included = line.offer == Offer.INCLUDED
+    lines.insert(next(i for i, x in enumerate(lines) if x.pk == line.pk) + 1, copy)
+    for i, each in enumerate(lines, start=1):
+        each.position = i * 10
+    copy.save()
+    QuoteLine.objects.bulk_update([x for x in lines if x is not copy], ["position"])
+    settle_choices(revision)
+    recalculate(revision)
+    return copy
+
+
+@transaction.atomic
 def delete_line(line: QuoteLine) -> None:
     revision = line.revision
     line.delete()
