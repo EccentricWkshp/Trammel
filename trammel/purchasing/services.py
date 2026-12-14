@@ -627,11 +627,30 @@ def on_order(item_ids) -> dict:
     return out
 
 
+def restock_need(item) -> Decimal:
+    """What to buy of a low item: its reorder quantity, or enough to reach its
+    restock level."""
+    on_hand = stock.on_hand(item)
+    return item.reorder_quantity or max((item.min_quantity or ZERO) - on_hand, Decimal("1"))
+
+
 @transaction.atomic
-def orders_for_restock(items, *, user=None) -> tuple[list[PurchaseOrder], list]:
+def orders_for_restock(
+    items,
+    *,
+    quantities: dict | None = None,
+    work_order=None,
+    notes: str = "Drafted from the restock list.",
+    user=None,
+) -> tuple[list[PurchaseOrder], list]:
     """Draft one order per vendor for the stock items given, each line the reorder
     quantity (or enough to reach the restock level). Items with no vendor are
-    returned so the person can be told."""
+    returned so the person can be told.
+
+    `quantities` ({item: quantity in the stock unit}) gives an item's quantity
+    instead, such as what's short for work (0.13.0): that much, in whole packs
+    or pieces when they're bought by count. Lines are for `work_order` when
+    one is given."""
     by_vendor: dict = {}
     skipped = []
     for item in items:
@@ -642,19 +661,21 @@ def orders_for_restock(items, *, user=None) -> tuple[list[PurchaseOrder], list]:
         by_vendor.setdefault(material.vendor, []).append(item)
     orders = []
     for vendor, group in by_vendor.items():
-        po = create_order(vendor, notes="Drafted from the restock list.")
+        po = create_order(vendor, notes=notes)
         for item in group:
             material = item.material
-            on_hand = stock.on_hand(item)
-            need = item.reorder_quantity or max((item.min_quantity or ZERO) - on_hand, Decimal("1"))
+            given = quantities is not None and item in quantities
+            need = quantities[item] if given else restock_need(item)
             start = suggest(vendor, material)
             unit = start["unit"]
             try:
                 qty = material.convert(need, material.unit, unit)
             except units.IncompatibleUnits:
                 unit, qty = material.unit, need
-            if unit != material.unit and units.get(unit).dimension == "count":
-                # Packs and sticks come whole: 100 in short is 1 pack, not 0.5556.
+            whole = units.get(unit).dimension == "count"
+            if whole and (unit != material.unit or given):
+                # Packs and sticks come whole: 100 in short is 1 pack, not 0.5556;
+                # 0.4 sheet short is a sheet.
                 qty = qty.quantize(Decimal("1"), rounding=ROUND_UP)
             save_line(
                 POLine(
@@ -665,10 +686,36 @@ def orders_for_restock(items, *, user=None) -> tuple[list[PurchaseOrder], list]:
                     quantity=qty.quantize(Decimal("0.0001")),
                     unit=unit,
                     unit_price=start["unit_price"],
+                    work_order=work_order,
                 )
             )
         orders.append(po)
     return orders, skipped
+
+
+def expected(item_ids) -> dict:
+    """When the next of what's on order is expected, per stock item: the
+    earliest expected date of placed orders with some still to come."""
+    from trammel.stock.models import StockItem
+
+    items = {i.material_id: i.pk for i in StockItem.objects.filter(pk__in=item_ids)}
+    if not items:
+        return {}
+    out: dict = {}
+    lines = POLine.objects.filter(
+        order__status=Status.ORDERED,
+        order__deleted_at=None,
+        order__expected_on__isnull=False,
+        material_id__in=items,
+    ).select_related("order")
+    for line in lines:
+        got, _ = received(line)
+        if line.quantity - got <= 0:
+            continue
+        key, date = items[line.material_id], line.order.expected_on
+        if key not in out or date < out[key]:
+            out[key] = date
+    return out
 
 
 # ---------------------------------------------------------------------------

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable
+from dataclasses import dataclass, field
 
 _checks: dict[str, list[Callable]] = defaultdict(list)
 
@@ -72,15 +73,76 @@ def planned_note(fn):
 
 
 def annotate_planned(planned) -> list:
+    """Each planned material with `stock_note`, and `stock_level` ("", "warn" or
+    "short") when the note is given as (text, level) (0.13.0)."""
     planned = list(planned)
     for p in planned:
-        p.stock_note = ""
+        p.stock_note, p.stock_level = "", ""
     for fn in _enabled(_planned_notes):
         notes = fn(planned)
         for p in planned:
-            if notes.get(p.pk):
-                p.stock_note = notes[p.pk]
+            note = notes.get(p.pk)
+            if isinstance(note, tuple):
+                p.stock_note, p.stock_level = note
+            elif note:
+                p.stock_note = note
     return planned
+
+
+# What a work order's planned materials can have done about stock (0.13.0): a
+# remnant set aside for one, recorded from, or released; what's short ordered.
+
+
+@dataclass
+class Action:
+    label: str
+    url: str
+    post: bool = False  # a button posting to `url`, else a link
+
+
+@dataclass
+class PlannedActions:
+    rows: dict = field(default_factory=dict)  # planned pk → [Action]
+    page: list = field(default_factory=list)  # [Action] for the materials
+
+
+_planned_actions: list[Callable] = []
+_held: list[Callable] = []
+
+
+def planned_actions(fn):
+    """Register `fn(request, wo, planned) -> PlannedActions | None`."""
+    _planned_actions.append(fn)
+    return fn
+
+
+def actions_for_planned(request, wo, planned) -> PlannedActions:
+    out = PlannedActions()
+    for fn in _enabled(_planned_actions):
+        found = fn(request, wo, planned)
+        if found is None:
+            continue
+        for pk, actions in found.rows.items():
+            out.rows.setdefault(pk, []).extend(actions)
+        out.page.extend(found.page)
+    for p in planned:
+        p.stock_actions = out.rows.get(p.pk, [])
+    return out
+
+
+def held(fn):
+    """Register `fn(planned_ids) -> {planned id: lot}`: a remnant set aside for
+    a planned material. Recording it as planned leaves those to be recorded by
+    hand, from that remnant, with what's left of it."""
+    _held.append(fn)
+    return fn
+
+
+def held_lots(planned_ids) -> dict:
+    out: dict = {}
+    for fn in _enabled(_held):
+        out.update(fn(list(planned_ids)))
+    return out
 
 
 # Carrying a quote line over to a work order: the stock module plans a product's

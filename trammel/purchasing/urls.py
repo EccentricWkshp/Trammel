@@ -8,6 +8,7 @@ urlpatterns = [
     path("", views.order_list, name="list"),
     path("new/", views.order_new, name="new"),
     path("restock/", views.from_restock, name="from_restock"),
+    path("for-work-order/<uuid:pk>/", views.for_work_order, name="for_work_order"),
     path("reports/spend/", views.spend_report, name="spend"),
     path("reports/open/", views.open_report, name="open_orders"),
     path("reports/prices/", views.prices_report, name="prices"),

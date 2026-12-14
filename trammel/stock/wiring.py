@@ -22,11 +22,12 @@ from trammel.core import (
     search,
     units,
 )
+from trammel.quotes import hooks as quote_hooks
 from trammel.shop import hooks as shop_hooks
 from trammel.shop.models import Material, MaterialBarcode
 from trammel.workorders import hooks as wo_hooks
 
-from . import services
+from . import hooks, obligations, services
 from .floor import LENGTH_UNITS
 from .models import Location, StockItem, StockLot, StockMove
 
@@ -181,7 +182,212 @@ def draw_tracked_material(
 
 @wo_hooks.planned_note
 def planned_in_stock(planned):
-    """“120 g in stock: Rack A / Shelf 1” beside each planned material that is tracked."""
+    """“120 g in stock: Rack A / Shelf 1” beside each planned material that is
+    tracked; and, while the work order is active, how it stands at its place
+    in line (0.13.0): what work ahead of it needs, and whether it's short."""
+    notes = _where_in_stock(planned)
+    planned = [p for p in planned if p.pk in notes]
+    if not planned:
+        return notes
+    standings = obligations.check_work_order(planned[0].work_order)
+    held = _held_for(planned)
+    for p in planned:
+        text, level = notes[p.pk], ""
+        if p.pk in held:
+            lot = held[p.pk]
+            text += f"; set aside: remnant {lot.number} ({lot.size}), {lot.location.path}"
+        standing = standings.get(p.pk)
+        if standing is not None and p.used_at is None:
+            words, level = _standing_words(standing)
+            text += words
+        notes[p.pk] = (text, level)
+    return notes
+
+
+def _standing_words(s) -> tuple[str, str]:
+    """“; 2 sheet for work ahead (WO-00012); short 0.4 sheet”, and its level."""
+    text = ""
+    if s.ahead > 0:
+        labels = ", ".join(s.ahead_labels[:3]) + ("…" if len(s.ahead_labels) > 3 else "")
+        text += f"; {show(s.ahead, s.material)} for work ahead of it ({labels})"
+    expected = f" by {format_date(s.expected)}" if s.expected else ""
+    if s.state == obligations.SHORT:
+        on_order = f", even with {show(s.on_order, s.material)} on order" if s.on_order else ""
+        return f"{text}; short {show(s.short, s.material)}{on_order}", "short"
+    if s.state == obligations.ARRIVING:
+        return f"{text}; covered once what's on order arrives{expected}", "warn"
+    if s.state == obligations.UNKNOWN:
+        return f"{text}; how much is needed isn't known", "warn"
+    return text, ""
+
+
+def show(value, material) -> str:
+    """A quantity for reading: to three places, in the material's stock unit."""
+    from decimal import ROUND_HALF_UP, Decimal
+
+    return services.fmt(value.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP), material.unit)
+
+
+def format_date(value) -> str:
+    from trammel.core.templatetags.trammel import d
+
+    return d(value)
+
+
+def _held_for(planned) -> dict:
+    """{planned pk: remnant lot} set aside, still there."""
+    return held_remnants([p.pk for p in planned])
+
+
+@wo_hooks.held
+def held_remnants(planned_ids) -> dict:
+    from .models import RemnantHold
+
+    holds = RemnantHold.objects.filter(
+        planned_id__in=list(planned_ids), lot__qty_on_hand__gt=0
+    ).select_related("lot__location", "lot__hold")
+    return {h.planned_id: h.lot for h in holds}
+
+
+@wo_hooks.planned_actions
+def remnant_and_order_actions(request, wo, planned):
+    """Set aside a remnant for a planned material, record from it or release
+    it; order what the work order is short of (0.13.0)."""
+    if not wo.is_active or not access.has_perm(request.actor, "stock.edit"):
+        return None
+    ids = {p.material_id for p in planned if p.material_id and p.used_at is None}
+    tracked = set(
+        services.StockItem.objects.filter(material_id__in=ids, tracked=True).values_list(
+            "material_id", flat=True
+        )
+    )
+    free = set(
+        StockLot.objects.filter(
+            item__material_id__in=tracked,
+            qty_on_hand__gt=0,
+            length__isnull=False,
+            hold__isnull=True,
+        ).values_list("item__material_id", flat=True)
+    )
+    held = _held_for(planned)
+    out = wo_hooks.PlannedActions()
+    for p in planned:
+        if p.used_at is not None or p.material_id not in tracked:
+            continue
+        actions = []
+        if p.pk in held:
+            lot = held[p.pk]
+            actions.append(
+                wo_hooks.Action(
+                    f"Record from {lot.number}",
+                    f"{wo.get_absolute_url()}?tab=materials&use={p.pk}#record-material",
+                )
+            )
+            actions.append(
+                wo_hooks.Action(
+                    f"Release {lot.number}", reverse("stock:hold_release", args=[lot.hold.pk]), True
+                )
+            )
+        elif p.material_id in free:
+            actions.append(
+                wo_hooks.Action("Set aside a remnant…", reverse("stock:hold_pick", args=[p.pk]))
+            )
+        if actions:
+            out.rows[p.pk] = actions
+    if obligations.work_order_shortfall(wo):
+        out.page = [
+            wo_hooks.Action(label, url, True)
+            for label, url in hooks.shortfall_actions(request.actor, wo)
+        ]
+    return out
+
+
+@quote_hooks.stock_check
+def quote_stock(request, *, lines, revision=None, rough=None):
+    """Under each line, what it needs and whether it's in stock; below them, each
+    material: needed, on hand, needed by work ahead, on order (0.13.0)."""
+    if not access.has_perm(request.actor, "stock.view"):
+        return None
+    rush = any(line.kind == "rush" and line.included for line in lines if hasattr(line, "included"))
+    check = obligations.check_document(lines, revision=revision, rough=rough, rush=rush)
+    if check is None:
+        return None
+    out = quote_hooks.StockCheck(template="stock/_obligations.html", level=check.worst)
+    for line in lines:
+        notes = []
+        for need in check.lines.get(line.pk, []):
+            s = check.standings.get(need.material_id)
+            if s is None:
+                continue
+            if need.quantity is None:
+                notes.append(
+                    quote_hooks.StockNote(
+                        f"Uses {s.material}: how much isn't known, so it can't be checked "
+                        "against stock.",
+                        "warn",
+                    )
+                )
+                continue
+            notes.append(quote_hooks.StockNote(*_line_words(need.quantity, s)))
+        out.notes[line.pk] = notes
+    for s in check.standings.values():
+        out.rows.append(_summary_row(s))
+        if s.state == obligations.SHORT:
+            out.short.append(f"{s.material} (short {show(s.short, s.material)})")
+    return out
+
+
+def _line_words(quantity, s) -> tuple[str, str]:
+    needs = f"Needs {show(quantity, s.material)} of {s.material}"
+    if s.state == obligations.SHORT:
+        return f"{needs}: not enough in stock or on order (see Stock).", "short"
+    if s.state == obligations.ARRIVING:
+        when = f", expected {format_date(s.expected)}" if s.expected else ""
+        return f"{needs}: in stock once what's on order arrives{when}.", "warn"
+    if s.takes_from:
+        return (
+            f"{needs}: in stock if this goes ahead of {', '.join(s.takes_from)}, "
+            f"which would then be short.",
+            "warn",
+        )
+    return f"{needs}: in stock.", ""
+
+
+def _summary_row(s) -> dict:
+    m = s.material
+    result = {
+        obligations.COVERED: "In stock",
+        obligations.ARRIVING: "Once what's on order arrives",
+        obligations.SHORT: f"Short {show(s.short, m)}",
+        obligations.UNKNOWN: "Amount not known",
+    }[s.state]
+    notes = []
+    if s.takes_from:
+        notes.append(f"Rush: goes ahead of {', '.join(s.takes_from)}, which would then be short.")
+    if s.remnants:
+        sizes = ", ".join(f"{lot.size} ({lot.number})" for lot, _ in s.remnants[:4])
+        more = f" and {len(s.remnants) - 4} more" if len(s.remnants) > 4 else ""
+        notes.append(f"Remnants: {sizes}{more}.")
+    if s.quoted:
+        labels = ", ".join(s.quoted_labels[:3]) + ("…" if len(s.quoted_labels) > 3 else "")
+        notes.append(f"Also on {labels}: {show(s.quoted, m)}, not counted until approved.")
+    return {
+        "material": m,
+        "url": m.stock.get_absolute_url(),
+        "need": show(s.need, m) if s.need is not None else "?",
+        "on_hand": show(s.on_hand, m),
+        "ahead": show(s.ahead, m) if s.ahead else "",
+        "ahead_labels": ", ".join(s.ahead_labels[:3]) + ("…" if len(s.ahead_labels) > 3 else ""),
+        "on_order": show(s.on_order, m) if s.on_order else "",
+        "expected": s.expected,
+        "state": s.state,
+        "result": result,
+        "notes": notes,
+    }
+
+
+def _where_in_stock(planned):
+    """“120 g in stock: Rack A / Shelf 1” for each planned material that is tracked."""
     ids = {p.material_id for p in planned if p.material_id}
     if not ids:
         return {}
@@ -298,6 +504,25 @@ def low_stock(request):
         total=qs.count() if len(rows) == dashboard.LIMIT else None,
         more_url=reverse("stock:restock"),
         empty="Nothing needs restocking.",
+    )
+
+
+@dashboard.register(
+    "stock.short",
+    "Short for work",
+    order=46,
+    permission="stock.view",
+    description="Tracked materials that work orders and approved quotes need more of than "
+    "is on hand and on order, in the schedule's order (0.13.0).",
+)
+def short_for_work(request):
+    rows = obligations.shortfalls()
+    return dashboard.Section(
+        template="stock/_home_short.html",
+        rows=rows[: dashboard.LIMIT],
+        total=len(rows) if len(rows) > dashboard.LIMIT else None,
+        more_url=reverse("stock:restock") + "#short-heading",
+        empty="Committed work has what it needs.",
     )
 
 

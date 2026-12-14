@@ -93,8 +93,11 @@ class MaterialUseForm(forms.Form):
         required=False,
     )
     billable = forms.BooleanField(required=False, initial=True)
+    #: Recorded from a remnant set aside for this planned material (0.13.0):
+    #: the planned material is then recorded too.
+    planned = forms.UUIDField(required=False, widget=forms.HiddenInput)
 
-    STOCK_ONLY = ("lot", "leftover_length", "leftover_width", "leftover_unit")
+    STOCK_ONLY = ("lot", "leftover_length", "leftover_width", "leftover_unit", "planned")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -230,12 +233,34 @@ def wo_detail(request, pk):
         options = services.parent_options(operations)
         for op in operations:
             op.parent_options = options[op.pk]
+    planned = hooks.annotate_planned(wo.planned_materials.select_related("material", "operation"))
+    stock_actions = hooks.actions_for_planned(request, wo, planned) if can_edit else None
+    # Recording from a remnant set aside for a planned material (0.13.0): the
+    # form filled in with the whole piece, to say what's left of it.
+    material_form, using_hold, using_planned = MaterialUseForm(), None, None
+    use = request.GET.get("use", "")
+    using_planned = next((p for p in planned if str(p.pk) == use and not p.used_at), None)
+    if can_edit and using_planned is not None:
+        using_hold = hooks.held_lots([using_planned.pk]).get(using_planned.pk)
+        if using_hold is not None:
+            material_form = MaterialUseForm(
+                initial={
+                    "material": using_planned.material,
+                    "quantity": using_hold.qty_on_hand,
+                    "unit": using_planned.material.unit,
+                    "lot": using_hold.number,
+                    "planned": using_planned.pk,
+                }
+            )
     return render(
         request,
         "workorders/detail.html",
         {
             "wo": wo,
             "job": wo.job,
+            "stock_actions": stock_actions,
+            "using_hold": using_hold,
+            "using_planned": using_planned if using_hold else None,
             "operations": operations,
             "items": wo.items.select_related("completed_by", "source_revision__quote"),
             "finish": finish,
@@ -244,9 +269,7 @@ def wo_detail(request, pk):
             "can_nest": [op for op in operations if op.depth < Operation.MAX_DEPTH],
             "done_count": wo.operations.exclude(status="pending").count(),
             "items_left": wo.items.filter(status="pending").count(),
-            "planned": hooks.annotate_planned(
-                wo.planned_materials.select_related("material", "operation")
-            ),
+            "planned": planned,
             "ready_to_record": list(services.ready_to_record(wo))
             if can_edit and hooks.planned_use_mode() != "off"
             else [],
@@ -257,7 +280,7 @@ def wo_detail(request, pk):
             "actions": [t for t in WorkOrder.lifecycle.available(wo, actor)],
             "can_edit": can_edit,
             "can_costs": access.has_perm(actor, "core.see_costs"),
-            "material_form": MaterialUseForm(),
+            "material_form": material_form,
             "machines": Machine.objects.filter(is_active=True),
             "waiting_choices": WorkOrder.WaitingOn.choices,
             **panels.tabbed(
@@ -580,6 +603,7 @@ def material_add(request, pk):
                 billable=d["billable"],
                 lot=d.get("lot") or None,
                 leftover=form.leftover(),
+                planned=d.get("planned"),
                 user=request.user,
             )
         except (ValidationError, units.IncompatibleUnits) as exc:

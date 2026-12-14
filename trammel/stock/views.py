@@ -16,7 +16,7 @@ from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme, urlencode
 from django.views.decorators.http import require_POST
 
-from trammel.core import access, archive, audit, sorting, templating
+from trammel.core import access, archive, audit, sorting, templating, units
 from trammel.core.services import save_audited
 from trammel.core.web import (
     csv_response,
@@ -27,7 +27,7 @@ from trammel.core.web import (
 )
 from trammel.shop.models import Material, MaterialBarcode
 
-from . import hooks, labels, services
+from . import hooks, labels, obligations, services
 from .floor import LENGTH_UNITS
 from .forms import (
     BarcodeForm,
@@ -229,6 +229,8 @@ def restock(request):
         "stock/restock.html",
         {
             "rows": rows,
+            # What committed work is short of (0.13.0).
+            "short": obligations.shortfalls(),
             "show_on_order": hooks.tracks_orders(),
             "actions": hooks.restock_actions(request.actor),
         },
@@ -686,6 +688,88 @@ def cut_remnant(request, pk):
             request, f"Remnant {remnant.number} ({remnant.size}) is in {remnant.location}."
         )
     return redirect(back)
+
+
+def _planned_for(request, pk):
+    """A planned material the person may set remnants aside for."""
+    from trammel.workorders.models import PlannedMaterial
+
+    planned = get_object_or_404(
+        PlannedMaterial.objects.select_related("work_order__job", "material"), pk=pk
+    )
+    access.require(request.actor, "workorders.edit", planned.work_order)
+    return planned
+
+
+@permission_required("stock.edit")
+def hold_pick(request, planned_pk):
+    """Set a remnant aside for a planned material (0.13.0): its remnants, found by
+    the part's size either way round, beside what it needs."""
+    planned = _planned_for(request, planned_pk)
+    wo = planned.work_order
+    back = f"{wo.get_absolute_url()}?tab=materials"
+    if request.method == "POST":
+        lot = get_object_or_404(StockLot, pk=request.POST.get("lot") or None)
+        try:
+            services.hold_remnant(planned, lot, user=request.user)
+        except ValidationError as exc:
+            _errors(request, exc)
+            return redirect(request.get_full_path())
+        messages.success(
+            request, f"Remnant {lot.number} ({lot.size}) set aside for {planned.description}."
+        )
+        return redirect(back)
+    unit = request.GET.get("unit") if request.GET.get("unit") in services.AREA_OF else "in"
+    length, width = request.GET.get("length", "").strip(), request.GET.get("width", "").strip()
+    try:
+        found = services.remnants(
+            planned.material, length=length or None, width=width or None, unit=unit
+        )
+    except ValidationError as exc:
+        _errors(request, exc)
+        found = services.remnants(planned.material)
+    found = list(found.select_related("hold__planned__work_order")[:200])
+    need = ""
+    if planned.quantity:
+        need = f"{services.trim(planned.quantity)} {planned.unit or planned.material.unit}"
+        try:
+            in_stock = planned.material.to_stock(
+                planned.quantity, planned.unit or planned.material.unit
+            )
+            if (planned.unit or planned.material.unit) != planned.material.unit:
+                need += f" ({services.fmt(services._q(in_stock), planned.material.unit)})"
+        except units.IncompatibleUnits:
+            pass  # shown as planned
+    return render(
+        request,
+        "stock/hold_pick.html",
+        {
+            "planned": planned,
+            "wo": wo,
+            "need": need,
+            "remnants": found,
+            "length": length,
+            "width": width,
+            "unit": unit,
+            "units": list(services.AREA_OF),
+            "back": back,
+        },
+    )
+
+
+@permission_required("stock.edit")
+@require_POST
+def hold_release(request, pk):
+    from .models import RemnantHold
+
+    hold = get_object_or_404(
+        RemnantHold.objects.select_related("planned__work_order", "lot"), pk=pk
+    )
+    access.require(request.actor, "workorders.edit", hold.planned.work_order)
+    lot = hold.lot
+    services.release_hold(hold)
+    messages.success(request, f"Remnant {lot.number} is no longer set aside.")
+    return redirect(f"{hold.planned.work_order.get_absolute_url()}?tab=materials")
 
 
 @permission_required("stock.view")

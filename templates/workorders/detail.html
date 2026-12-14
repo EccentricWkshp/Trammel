@@ -127,7 +127,9 @@
     <div class="column">
     <section class="card">
       <h2>Planned</h2>
-      {% if planned %}<ul class="plain">{% for p in planned %}<li>{{ p.description }}{% if p.quantity %} — {{ p.quantity|floatformat:"-4" }} {{ p.unit }}{% endif %}{% if p.used_at %} <span class="badge">recorded</span>{% endif %}{% if p.stock_note %}<br><span class="muted small">{{ p.stock_note }}</span>{% endif %}</li>{% endfor %}</ul>{% else %}<p class="muted">Nothing planned.</p>{% endif %}
+      {% if planned %}<ul class="plain planned-list">{% for p in planned %}<li>{{ p.description }}{% if p.quantity %} — {{ p.quantity|floatformat:"-4" }} {{ p.unit }}{% endif %}{% if p.used_at %} <span class="badge">recorded</span>{% endif %}{% if p.stock_note %}<br><span class="small {% if p.stock_level == 'short' %}stock-short{% elif p.stock_level == 'warn' %}stock-warn{% else %}muted{% endif %}">{{ p.stock_note }}</span>{% endif %}
+        {% if can_edit and p.stock_actions %}<span class="row-actions small">{% for a in p.stock_actions %}{% if a.post %}<form method="post" action="{{ a.url }}" class="inline">{% csrf_token %}<button type="submit" class="linklike">{{ a.label }}</button></form>{% else %}<a href="{{ a.url }}">{{ a.label }}</a>{% endif %}{% endfor %}</span>{% endif %}</li>{% endfor %}</ul>{% else %}<p class="muted">Nothing planned.</p>{% endif %}
+      {% if can_edit and stock_actions.page %}<div class="actions">{% for a in stock_actions.page %}{% if a.post %}<form method="post" action="{{ a.url }}" class="inline">{% csrf_token %}<button type="submit">{{ a.label }}</button></form>{% else %}<a class="button" href="{{ a.url }}">{{ a.label }}</a>{% endif %}{% endfor %}</div>{% endif %}
     </section>
     <section class="card">
       <h2>Used</h2>
@@ -146,8 +148,9 @@
     </section>
     </div>
     {% if can_edit %}
-    <section class="card">
+    <section class="card" id="record-material">
       <h2>Record material use</h2>
+      {% if using_hold %}<p class="callout" role="status">From remnant {{ using_hold.number }} ({{ using_hold.size }}), set aside for {{ using_planned.description }}: the whole piece is filled in. Enter what's left of it, if anything goes back to stock, as the leftover piece.</p>{% endif %}
       <form method="post" action="{% url 'workorders:material_add' wo.pk %}" class="stack">{% csrf_token %}
         <input type="hidden" name="next" value="{{ request.get_full_path }}">
         {{ material_form.as_div }}

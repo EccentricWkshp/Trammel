@@ -788,13 +788,16 @@ def record_material(
     billable: bool = True,
     lot=None,
     leftover: tuple | None = None,
+    planned=None,
     user=None,
 ) -> list[MaterialUsage]:
     """Material consumed on a work order (FR-STK-8). A negative quantity corrects.
 
     A material tracked in stock is drawn from its lots by the stock module,
     which may write one usage per lot; anything else is costed from the price
-    list, or at the cost given. Returns the usages written.
+    list, or at the cost given. Returns the usages written. With `planned` (a
+    planned material's id), that planned material is recorded as used too: it
+    was recorded from the remnant set aside for it (0.13.0).
     """
     _require_editable(wo)
     if not quantity:
@@ -817,6 +820,10 @@ def record_material(
             user=user,
         )
         if handled is not None:
+            if planned:
+                wo.planned_materials.filter(
+                    pk=planned, material=material, used_at__isnull=True
+                ).update(used_at=timezone.now())
             return handled
         if leftover:
             raise ValidationError(
@@ -882,14 +889,18 @@ def write_usage(
 
 
 def ready_to_record(wo: WorkOrder):
-    """Planned materials of done operations, with a quantity, not yet recorded."""
+    """Planned materials of done operations, with a quantity, not yet recorded.
+    One with a remnant set aside is left out: it's recorded by hand, from that
+    remnant, with what's left of it (0.13.0)."""
+    ready = wo.planned_materials.filter(
+        used_at__isnull=True,
+        operation__status=P.DONE,
+        material__isnull=False,
+        quantity__isnull=False,
+    )
+    held = hooks.held_lots(ready.values_list("pk", flat=True))
     return (
-        wo.planned_materials.filter(
-            used_at__isnull=True,
-            operation__status=P.DONE,
-            material__isnull=False,
-            quantity__isnull=False,
-        )
+        ready.exclude(pk__in=list(held))
         .select_related("material", "operation")
         .order_by("operation__position", "description")
     )
@@ -901,9 +912,11 @@ def use_planned(wo: WorkOrder, planned, *, user=None) -> list[MaterialUsage]:
     once; stock draws tracked materials from their lots."""
     _require_editable(wo)
     usages = []
+    planned = list(planned)
+    held = hooks.held_lots([p.pk for p in planned])
     for p in planned:
         p = PlannedMaterial.objects.select_for_update().get(pk=p.pk, work_order=wo)
-        if p.used_at is not None or p.material is None or not p.quantity:
+        if p.used_at is not None or p.material is None or not p.quantity or p.pk in held:
             continue
         usages += record_material(
             wo,

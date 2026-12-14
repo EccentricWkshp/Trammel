@@ -4,9 +4,11 @@
 {% block content %}
 <p class="breadcrumb"><a href="{% url 'purchasing:list' %}">Purchase orders</a></p>
 <h1>Order what is low</h1>
-<p class="lede">Tick what to order. One draft purchase order is made for each vendor, for the reorder quantity (or enough to reach the restock level), at the last price paid. Check them before placing them.</p>
+<p class="lede">Tick what to order. One draft purchase order is made for each vendor, at the last price paid. Check them before placing them.</p>
 <form method="post">
   {% csrf_token %}
+  <h2>At or below the restock level</h2>
+  <p class="muted">Each for its reorder quantity, or enough to reach the restock level.</p>
   <div class="table-wrap">
   <table>
     <thead><tr><th scope="col"><span class="visually-hidden">Order</span></th><th scope="col">Material</th><th scope="col">Vendor</th><th scope="col" class="num">On hand</th><th scope="col" class="num">On order</th><th scope="col" class="num">Restock at</th><th scope="col" class="num">Reorder</th></tr></thead>
@@ -27,6 +29,29 @@
     </tbody>
   </table>
   </div>
-  {% if rows %}<div class="actions"><button type="submit" class="primary">Draft purchase orders</button></div>{% endif %}
+  <h2>Short for committed work</h2>
+  <p class="muted">What work orders and approved quotes need, in the schedule's order, beyond what's on hand and on order: each for what's short, in whole packs or pieces when they're bought that way. Ticked with a low item above, the larger of the two is ordered.</p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th scope="col"><span class="visually-hidden">Order</span></th><th scope="col">Material</th><th scope="col">Vendor</th><th scope="col" class="num">Needed</th><th scope="col" class="num">On hand</th><th scope="col" class="num">On order</th><th scope="col" class="num">Short</th><th scope="col">For</th></tr></thead>
+    <tbody>
+    {% for f in short %}
+      <tr>
+        <td><input type="checkbox" name="short" value="{{ f.item.pk }}" aria-label="Order what's short of {{ f.material }}"{% if f.material.vendor %} checked{% endif %}></td>
+        <td><a href="{{ f.item.get_absolute_url }}">{{ f.material }}</a></td>
+        <td>{% if f.material.vendor %}{{ f.material.vendor }}{% else %}<span class="muted">no vendor set</span>{% endif %}</td>
+        <td class="num">{{ f.needed|qty }} {{ f.material.get_unit_display }}</td>
+        <td class="num">{{ f.on_hand|qty }}</td>
+        <td class="num">{% if f.on_order %}{{ f.on_order|qty }}{% if f.expected %} <span class="muted small">by {{ f.expected|d }}</span>{% endif %}{% endif %}</td>
+        <td class="num"><strong>{{ f.short|qty }}</strong></td>
+        <td>{{ f.labels|join:", " }}</td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="8" class="muted">Committed work has what it needs.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% if rows or short %}<div class="actions"><button type="submit" class="primary">Draft purchase orders</button></div>{% endif %}
 </form>
 {% endblock %}

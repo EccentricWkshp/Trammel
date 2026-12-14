@@ -43,6 +43,7 @@
     {% for line in lines %}
       <tr>
         <td>{{ line.description|linebreaksbr }}
+          {% include "quotes/_stock_notes.html" %}
           {% if line.breakdown %}
           <details><summary>Breakdown</summary>
             <table class="breakdown">
@@ -77,6 +78,7 @@
     {% if can_costs and rough.total %}<tr><th scope="row" class="muted">Cost</th><td class="num muted">{{ rough.cost_total|money }}</td></tr>{% endif %}
   </table>
 </section>
+{% if stock %}{% include stock.template %}{% endif %}
 
 {% attachments rough "Files: a sketch, photo, drawing or design" %}
 

@@ -18,6 +18,19 @@ def on_order(item_ids):
     return services.on_order(item_ids)
 
 
+@stock_hooks.arriving
+def expected_dates(item_ids):
+    return services.expected(item_ids)
+
+
+@stock_hooks.shortfall_action
+def order_shortfall(actor, wo):
+    """Order what's short (0.13.0): draft orders for what a work order is short of."""
+    if not access.has_perm(actor, "purchasing.create"):
+        return None
+    return "Order what's short", reverse("purchasing:for_work_order", args=[wo.pk])
+
+
 stock_hooks.restock_action("Create purchase orders", "purchasing:from_restock")
 
 

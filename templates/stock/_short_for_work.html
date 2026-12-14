@@ -1,0 +1,20 @@
+{% load trammel %}
+{% if heading %}<h2 id="short-heading">Short for committed work</h2>
+<p class="muted">What work orders and approved quotes need, in the schedule's order (rush first), beyond what's on hand and on order.</p>{% endif %}
+<div class="table-wrap"><table>
+  <thead><tr><th scope="col">Material</th><th scope="col" class="num">Needed</th><th scope="col" class="num">On hand</th>{% if show_on_order or not heading %}<th scope="col" class="num">On order</th>{% endif %}<th scope="col" class="num">Short</th><th scope="col">For</th></tr></thead>
+  <tbody>
+  {% for f in short %}
+    <tr>
+      <td><a href="{{ f.item.get_absolute_url }}">{{ f.material }}</a></td>
+      <td class="num">{{ f.needed|qty }} {{ f.material.get_unit_display }}</td>
+      <td class="num">{{ f.on_hand|qty }}</td>
+      {% if show_on_order or not heading %}<td class="num">{% if f.on_order %}{{ f.on_order|qty }}{% if f.expected %} <span class="muted small">by {{ f.expected|d }}</span>{% endif %}{% endif %}</td>{% endif %}
+      <td class="num"><strong>{{ f.short|qty }}</strong></td>
+      <td>{{ f.labels|join:", " }}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="6" class="muted">Committed work has what it needs.</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>

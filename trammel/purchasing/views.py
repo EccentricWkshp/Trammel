@@ -479,18 +479,31 @@ def document(request, pk):
 
 @permission_required("purchasing.create")
 def from_restock(request):
-    """Draft orders for what is low, one per vendor (FR-PUR-1 from FR-STK-1)."""
+    """Draft orders for what is low, one per vendor (FR-PUR-1 from FR-STK-1), and
+    for what committed work is short of (0.13.0)."""
+    from trammel.stock import obligations
+
     rows = list(stock.restock_list().select_related("material__vendor"))
     ordered = services.on_order([i.pk for i in rows])
     for item in rows:
         item.on_order = ordered.get(item.pk, Decimal("0"))
+    short = obligations.shortfalls()
     if request.method == "POST":
-        chosen = set(request.POST.getlist("item"))
-        items = [i for i in rows if str(i.pk) in chosen]
-        if not items:
+        low = set(request.POST.getlist("item"))
+        for_work = set(request.POST.getlist("short"))
+        quantities: dict = {}
+        for item in rows:
+            if str(item.pk) in low:
+                quantities[item] = services.restock_need(item)
+        for f in short:
+            if str(f.item.pk) in for_work:
+                quantities[f.item] = max(quantities.get(f.item, Decimal("0")), f.short)
+        if not quantities:
             messages.error(request, "Tick what to order.")
             return redirect("purchasing:from_restock")
-        orders, skipped = services.orders_for_restock(items, user=request.user)
+        orders, skipped = services.orders_for_restock(
+            list(quantities), quantities=quantities, user=request.user
+        )
         if orders:
             messages.success(
                 request,
@@ -503,7 +516,41 @@ def from_restock(request):
         if len(orders) == 1:
             return redirect(orders[0])
         return redirect("purchasing:list")
-    return render(request, "purchasing/from_restock.html", {"rows": rows})
+    return render(request, "purchasing/from_restock.html", {"rows": rows, "short": short})
+
+
+@permission_required("purchasing.create")
+@require_POST
+def for_work_order(request, pk):
+    """Order what's short (0.13.0): draft orders, one per vendor, for what a work
+    order is short of at its place in line, on lines for it."""
+    from trammel.stock import obligations
+    from trammel.workorders.models import WorkOrder
+
+    wo = access.get_or_404(request.actor, "workorders.view", WorkOrder.objects.all(), pk=pk)
+    quantities = obligations.work_order_shortfall(wo)
+    if not quantities:
+        messages.info(request, f"{wo.number} isn't short of anything tracked in stock.")
+        return redirect(wo)
+    orders, skipped = services.orders_for_restock(
+        list(quantities),
+        quantities=quantities,
+        work_order=wo,
+        notes=f"Drafted for what {wo.number} is short of.",
+        user=request.user,
+    )
+    if orders:
+        messages.success(
+            request,
+            f"Drafted {len(orders)} purchase order{'s' if len(orders) != 1 else ''} for "
+            f"{wo.number}. Check the quantities and prices, then place them.",
+        )
+    if skipped:
+        names = ", ".join(str(i.material) for i in skipped)
+        messages.error(request, f"No vendor set, so not ordered: {names}.")
+    if len(orders) == 1:
+        return redirect(orders[0])
+    return redirect(wo)
 
 
 # ---------------------------------------------------------------------------

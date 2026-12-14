@@ -1,0 +1,20 @@
+{% load trammel %}
+<section class="card stock-check" aria-labelledby="stock-heading">
+  <h2 id="stock-heading">Stock</h2>
+  <p class="muted small">What its tracked materials need against what's on hand, after the committed work ahead of it in the schedule (rush first), then with what's on order. Other quotes take nothing from it until they're approved.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Material</th><th scope="col" class="num">Needs</th><th scope="col" class="num">On hand</th><th scope="col" class="num">For work ahead</th><th scope="col" class="num">On order</th><th scope="col">Result</th></tr></thead>
+    <tbody>
+    {% for row in stock.rows %}
+      <tr>
+        <td><a href="{{ row.url }}">{{ row.material }}</a>{% for n in row.notes %}<br><span class="muted small">{{ n }}</span>{% endfor %}</td>
+        <td class="num">{{ row.need }}</td>
+        <td class="num">{{ row.on_hand }}</td>
+        <td class="num">{{ row.ahead }}{% if row.ahead_labels %}<br><span class="muted small">{{ row.ahead_labels }}</span>{% endif %}</td>
+        <td class="num">{{ row.on_order }}{% if row.on_order and row.expected %}<br><span class="muted small">by {{ row.expected|d }}</span>{% endif %}</td>
+        <td><span class="{% if row.state == 'short' %}stock-short{% elif row.state == 'covered' %}stock-ok{% else %}stock-warn{% endif %}">{{ row.result }}</span></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</section>

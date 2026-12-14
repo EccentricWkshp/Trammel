@@ -662,6 +662,64 @@ def remnants(material: Material | None = None, *, length=None, width=None, unit:
     return qs.order_by("item__material__name", "qty_on_hand", "received_on")
 
 
+@transaction.atomic
+def hold_remnant(planned, lot: StockLot, *, user=None):
+    """Set a remnant aside for a work order's planned material (0.13.0)."""
+    from .models import RemnantHold
+
+    lot = StockLot.objects.select_for_update().select_related("item").get(pk=lot.pk)
+    wo = planned.work_order
+    if not wo.is_active:
+        raise ValidationError(f"{wo.number} is no longer active.")
+    if planned.used_at is not None:
+        raise ValidationError(f"{planned.description} is already recorded as used.")
+    if not lot.is_remnant or lot.qty_on_hand <= 0:
+        raise ValidationError(f"{lot.number} isn't a remnant on hand.")
+    if lot.item.material_id != planned.material_id or not lot.item.tracked:
+        raise ValidationError(f"{lot.number} isn't {planned.material}.")
+    existing = RemnantHold.objects.filter(lot=lot).select_related("planned__work_order").first()
+    if existing is not None:
+        raise ValidationError(
+            f"{lot.number} is already set aside for {existing.planned.work_order.number}."
+        )
+    hold = RemnantHold.objects.create(lot=lot, planned=planned, created_by=user)
+    audit.record(
+        "stock.remnant_hold",
+        wo,
+        summary=f"{wo.number}: remnant {lot.number} ({lot.size}) set aside for "
+        f"{planned.description}",
+    )
+    return hold
+
+
+@transaction.atomic
+def release_hold(hold) -> None:
+    wo = hold.planned.work_order
+    lot = hold.lot
+    hold.delete()
+    audit.record(
+        "stock.remnant_release",
+        wo,
+        summary=f"{wo.number}: remnant {lot.number} ({lot.size}) no longer set aside",
+    )
+
+
+def release_inactive_holds() -> int:
+    """Release remnants set aside for work orders no longer active, used, or
+    for planned materials already recorded: they're free again."""
+    from trammel.workorders.models import ACTIVE
+
+    from .models import RemnantHold
+
+    stale = RemnantHold.objects.filter(
+        Q(planned__used_at__isnull=False)
+        | Q(lot__qty_on_hand__lte=0)
+        | ~Q(planned__work_order__status__in=ACTIVE)
+    )
+    count, _ = stale.delete()
+    return count
+
+
 # ---------------------------------------------------------------------------
 # Work orders
 # ---------------------------------------------------------------------------

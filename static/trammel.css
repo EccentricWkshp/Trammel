@@ -435,6 +435,12 @@ h3.file-group { margin: var(--space-4) 0 var(--space-2); font-size: .95rem; colo
 .file-group-box { flex: 0 1 auto; max-width: 100%; }
 .file-group-box .file-grid { display: flex; flex-wrap: wrap; }
 .file-group-box .file-card { width: 13rem; }
+/* Stock obligations (0.13.0): a line's or planned material's stock standing. */
+.stock-note { margin: .15rem 0; }
+.stock-short { color: var(--danger); font-weight: 600; }
+.stock-warn { color: var(--warn-text); }
+.stock-ok { color: var(--ok-text); }
+.planned-list .row-actions { margin-left: .5rem; }
 
 /* Quotes, invoices and other priced documents */
 .num { text-align: right; white-space: nowrap; }

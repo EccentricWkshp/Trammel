@@ -1,0 +1,1 @@
+{% for n in line.stock_notes %}<p class="small stock-note{% if n.level == 'short' %} stock-short{% elif n.level == 'warn' %} stock-warn{% else %} muted{% endif %}">{{ n.text }}</p>{% endfor %}

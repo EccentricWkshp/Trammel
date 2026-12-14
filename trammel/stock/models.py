@@ -294,6 +294,30 @@ class BOMLine(models.Model):
         return f"{self.quantity} {self.unit} {self.material}"
 
 
+class RemnantHold(models.Model):
+    """A remnant set aside for a work order's planned material (0.13.0): picked
+    by comparing its size with what the part needs. It counts toward that need
+    first and is left out of what's available to other work. It stops counting
+    once the planned material is recorded as used or the remnant is gone, and
+    is released by hand or when its work order is no longer active."""
+
+    id = models.UUIDField(primary_key=True, default=uuid7, editable=False)
+    lot = models.OneToOneField(StockLot, on_delete=models.CASCADE, related_name="hold")
+    planned = models.ForeignKey(
+        "workorders.PlannedMaterial", on_delete=models.CASCADE, related_name="remnant_holds"
+    )
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    class Meta:
+        ordering = ["created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.lot.number} for {self.planned}"
+
+
 class StockSettings(SingletonModel):
     class Shortfall(models.TextChoices):
         REFUSE = "refuse", "Refuse, and ask for a count first"

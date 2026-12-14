@@ -11,7 +11,7 @@ from django.views.decorators.http import require_POST
 from trammel.core import access, audit, sorting
 from trammel.core.web import paginate, permission_required
 
-from . import from_files
+from . import from_files, hooks
 from . import rough as service
 from .estimators import ESTIMATORS, is_offered, keep_choices, offered
 from .forms import AmountLineForm, CloseRoughForm, RoughEstimateForm, RoughQuoteForm
@@ -123,12 +123,16 @@ def rough_detail(request, pk):
     can_manage = access.has_perm(actor, MANAGE)
     can_edit = rough.is_open and can_manage
     low, high = rough.range
+    lines = list(rough.lines.all())
+    # Whether its materials are in stock (0.13.0), while it's open.
+    stock = hooks.check_stock(request, lines, rough=rough) if rough.is_open else None
     return render(
         request,
         "quotes/rough/detail.html",
         {
             "rough": rough,
-            "lines": rough.lines.all(),
+            "lines": lines,
+            "stock": stock,
             "low": low,
             "high": high,
             "estimators": offered(),

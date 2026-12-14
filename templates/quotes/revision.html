@@ -37,6 +37,7 @@
 <section class="lifecycle" aria-label="{{ quote.get_kind_display }} actions">
   {% if can_send %}
   <form method="post" action="{% url 'quotes:send' revision.pk %}">{% csrf_token %}<button type="submit" class="primary">Mark as sent</button></form>
+  {% if stock.short %}<span class="small stock-short">Not enough in stock or on order for {{ stock.short|length }} material{{ stock.short|length|pluralize }}: it can still be sent. <a href="#stock-heading">See Stock</a>.</span>{% endif %}
   {% endif %}
   {% if can_approve %}
   <a class="button primary" href="{% url 'quotes:approve' revision.pk %}">Record approval…</a>
@@ -96,6 +97,7 @@
         <td>{{ line.description|linebreaksbr }} <span class="badge">{{ line.get_kind_display }}</span>
           {% if line.is_optional %}<span class="badge choice">Option{% if revision.status == "approved" %}{% if line.included %}, added{% else %}, not added{% endif %}{% endif %}</span>{% elif line.is_alternate %}<span class="badge choice">{{ line.group }}{% if line.included %}{% if revision.status == "approved" %}, chosen{% else %}, default{% endif %}{% else %}, alternative{% endif %}</span>{% endif %}
           {% for p in line.problems %}<p class="error small"><span class="badge warn">Correct before sending</span> {{ p }}.</p>{% endfor %}
+          {% include "quotes/_stock_notes.html" %}
           {% if line.discount_pct %}<span class="muted">({{ line.discount_pct|floatformat:"-3" }}% off)</span>{% endif %}
           {% if line.price_is_manual %}<div class="manual-price"><span class="badge">Manual price</span> <span class="muted">calculated {{ line.calculated_unit_price|money }} · {{ line.price_note }}</span></div>{% endif %}
           {% if line.breakdown %}
@@ -146,6 +148,7 @@
     {% if can_costs %}<tr class="muted"><th scope="row">Estimated cost{% if margin is not None %} · margin {{ margin }}%{% endif %}</th><td class="num">{{ revision.cost_total|money }}</td></tr>{% endif %}
   </table>
 </section>
+{% if stock %}{% include stock.template %}{% endif %}
 
 {% elif tab == "details" %}
 {% if form %}

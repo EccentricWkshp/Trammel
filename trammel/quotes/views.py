@@ -30,7 +30,7 @@ from trammel.core.web import document_response, document_view, paginate, permiss
 from trammel.jobs import services as jobs
 from trammel.jobs.models import TERMINAL, Job
 
-from . import from_files, services
+from . import from_files, hooks, services
 from .estimators import ESTIMATORS, is_offered, keep_choices, offered
 from .forms import (
     LINE_FORMS,
@@ -198,6 +198,11 @@ def revision_detail(request, pk):
     problems = services.line_problems(lines) if revision.is_draft else {}
     for line in lines:
         line.problems = problems.get(line.pk, [])
+    # Whether its materials are in stock (0.13.0), while it can still change
+    # or be approved.
+    stock = None
+    if revision.status in (Status.DRAFT, Status.SENT):
+        stock = hooks.check_stock(request, lines, revision=revision)
     margin = None
     if can_costs and revision.subtotal:
         margin = ((revision.subtotal - revision.cost_total) / revision.subtotal * 100).quantize(
@@ -211,6 +216,7 @@ def revision_detail(request, pk):
             "quote": revision.quote,
             "job": revision.quote.job,
             "lines": lines,
+            "stock": stock,
             "problem_count": len(problems),
             "has_choices": any(line.offer != QuoteLine.Offer.INCLUDED for line in lines),
             "form": RevisionForm(instance=revision) if can_edit else None,
@@ -515,6 +521,13 @@ def send(request, pk):
             messages.error(request, p)
     else:
         messages.success(request, f"{revision} marked as sent. It can no longer be changed.")
+        # Sent anyway: what isn't in stock, to order if it's approved (0.13.0).
+        lines = revision.lines.select_related("product", "material")
+        stock = hooks.check_stock(request, lines, revision=revision)
+        if stock is not None and stock.short:
+            messages.warning(
+                request, f"Not enough in stock or on order for it: {'; '.join(stock.short)}."
+            )
     return redirect(revision)
 
 

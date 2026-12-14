@@ -27,6 +27,7 @@ def test_admin_sees_every_section_in_default_order(admin_client):
         "Open work orders",
         "Materials waiting to be recorded",
         "Low stock",
+        "Short for work",
         "Deliveries expected",
         "Overdue invoices",
         "Unissued invoices",
