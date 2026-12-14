@@ -308,7 +308,7 @@ def quote_stock(request, *, lines, revision=None, rough=None):
     material: needed, on hand, needed by work ahead, on order (0.13.0)."""
     if not access.has_perm(request.actor, "stock.view"):
         return None
-    rush = any(line.kind == "rush" and line.included for line in lines if hasattr(line, "included"))
+    rush = obligations.has_rush_fee(lines)
     check = obligations.check_document(lines, revision=revision, rough=rough, rush=rush)
     if check is None:
         return None

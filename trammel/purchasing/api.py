@@ -162,6 +162,45 @@ def add_line(request, po_id: UUID, payload: LineIn):
     return Status(201, services.save_line(line))
 
 
+class ShortOrdersOut(Schema):
+    #: Drafts, one per vendor, on lines for the work order.
+    orders: list[OrderOut]
+    #: Materials short but with no vendor set, so not ordered.
+    no_vendor: list[UUID]
+
+
+@router.post(
+    "/work-orders/{wo_id}/order-short", response={200: ShortOrdersOut, 201: ShortOrdersOut}
+)
+def order_short(request, wo_id: UUID):
+    """Order what's short (0.13.0; API 0.13.1): draft purchase orders, one per
+    vendor, for what a work order is short of at its place in line, in whole
+    sheets or packs when they're bought by count. Nothing short: no orders."""
+    from trammel.stock import obligations
+
+    access.require(request.actor, "purchasing.create")
+    wo = access.get_or_404(request.actor, "workorders.view", WorkOrder.objects.all(), pk=wo_id)
+    quantities = obligations.work_order_shortfall(wo)
+    orders, skipped = [], []
+    if quantities:
+        orders, skipped = services.orders_for_restock(
+            list(quantities),
+            quantities=quantities,
+            work_order=wo,
+            notes=f"Drafted for what {wo.number} is short of.",
+            user=request.actor.user,
+        )
+    return Status(
+        201 if orders else 200,
+        {
+            "orders": PurchaseOrder.objects.filter(pk__in=[o.pk for o in orders]).prefetch_related(
+                "lines"
+            ),
+            "no_vendor": [i.material_id for i in skipped],
+        },
+    )
+
+
 @router.post("/orders/{po_id}/place", response=OrderOut)
 def place(request, po_id: UUID):
     return services.place(_po(request, "purchasing.order", po_id), actor=request.actor)

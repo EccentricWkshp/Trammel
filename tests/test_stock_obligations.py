@@ -344,3 +344,129 @@ def test_a_line_s_needs(birch, admin):
         revision=revision, kind="material", material=birch, quantity=D("-1"), line_total=D("-6")
     )
     assert obligations._rows(credit) == [(str(birch.pk), D("-1"), "each")]
+
+
+# ---------------------------------------------------------------------------
+# The API (0.13.1)
+# ---------------------------------------------------------------------------
+
+
+def _auth(user, *scopes):
+    from trammel.accounts.models import ApiKey
+    from trammel.core import access
+
+    scopes = scopes or sorted(access.permissions_of(access.as_actor(user)))
+    _key, raw = ApiKey.issue(user, "Test client", list(scopes))
+    return {"HTTP_AUTHORIZATION": f"Bearer {raw}"}
+
+
+@pytest.mark.django_db
+def test_api_committed_work_shortfalls_and_checks(client, birch, admin):
+    auth = _auth(admin)
+    stock.receive(birch, quantity=D("3"), total_cost=D("18.00"))
+    first = _work_order("Tags", birch, 2, admin)
+    second = _work_order("Signs", birch, 2, admin)
+    work = client.get("/api/v1/stock/committed", **auth).json()
+    assert [w["work"] for w in work] == [
+        {"kind": "work_order", "id": str(first.pk), "label": first.number},
+        {"kind": "work_order", "id": str(second.pk), "label": second.number},
+    ]
+    assert work[0]["needs"][0]["material"] == str(birch.pk)
+    assert D(work[0]["needs"][0]["quantity"]) == 2
+    [short] = client.get("/api/v1/stock/short", **auth).json()
+    assert D(short["short"]) == 1 and [w["id"] for w in short["work"]] == [str(second.pk)]
+    [row] = client.get(f"/api/v1/stock/check/work-orders/{second.pk}", **auth).json()
+    s = row["standing"]
+    assert (s["state"], D(s["ahead"]), D(s["short"])) == ("short", 2, 1)
+    assert [w["label"] for w in s["ahead_of_it"]] == [first.number]
+    # Ordering what the second is short of: one sheet, on a line for it.
+    response = client.post(f"/api/v1/purchasing/work-orders/{second.pk}/order-short", **auth)
+    assert response.status_code == 201, response.content
+    [order] = response.json()["orders"]
+    assert [(D(x["quantity"]), x["work_order"]) for x in order["lines"]] == [(1, str(second.pk))]
+    # Placed, it's covered once that arrives: nothing more to order.
+    purchasing.place(POLine.objects.get(work_order=second).order, actor=admin)
+    [row] = client.get(f"/api/v1/stock/check/work-orders/{second.pk}", **auth).json()
+    assert row["standing"]["state"] == "arriving"
+    response = client.post(f"/api/v1/purchasing/work-orders/{second.pk}/order-short", **auth)
+    assert response.status_code == 200 and response.json()["orders"] == []
+    assert client.get("/api/v1/stock/short", **auth).json() == []
+    # A rush quote goes ahead of both, and would leave the second short.
+    rush = _draft("Rush coasters", birch, 1, priority=Priority.RUSH)
+    check = client.get(f"/api/v1/stock/check/quote-revisions/{rush.pk}", **auth).json()
+    assert (check["state"], check["short"]) == ("covered", False)
+    [line] = check["lines"]
+    assert line["line"] == str(rush.lines.get().pk)
+    assert line["needs"][0]["said_unit"] == "sheet" and line["needs"][0]["state"] == "covered"
+    [m] = check["materials"]
+    assert m["takes_from"] == [{"kind": "work_order", "id": str(second.pk), "label": second.number}]
+    rough = roughs.create_rough_estimate(RoughEstimate(title="Felt"))
+    check = client.get(f"/api/v1/stock/check/rough-estimates/{rough.pk}", **auth).json()
+    assert check == {"state": "", "short": False, "lines": [], "materials": []}
+
+
+@pytest.mark.django_db
+def test_api_set_aside_and_release_a_remnant(client, birch, admin):
+    auth = _auth(admin)
+    sheet = stock.receive(birch, quantity=D("1"), total_cost=D("6.00"))
+    piece = stock.cut_remnant(sheet, length=D("12"), width=D("10"), unit="in")
+    wo = _work_order("Tags", birch, D("0.25"), admin)
+    planned = PlannedMaterial.objects.get(work_order=wo)
+    url = f"/api/v1/stock/planned/{planned.pk}/remnants"
+    assert client.get(f"{url}?length=14", **auth).json() == []
+    [found] = client.get(f"{url}?length=8&width=6", **auth).json()
+    assert (found["number"], found["size"], found["set_aside_for"]) == (
+        piece.number,
+        "12 × 10 in",
+        "",
+    )
+    response = client.post(
+        "/api/v1/stock/holds",
+        {"planned": str(planned.pk), "lot": str(piece.pk)},
+        content_type="application/json",
+        **auth,
+    )
+    assert response.status_code == 201, response.content
+    hold = response.json()
+    assert (hold["lot_number"], hold["work_order"]) == (piece.number, str(wo.pk))
+    assert client.get(url, **auth).json()[0]["set_aside_for"] == wo.number
+    again = client.post(
+        "/api/v1/stock/holds",
+        {"planned": str(planned.pk), "lot": str(piece.pk)},
+        content_type="application/json",
+        **auth,
+    )
+    assert again.status_code == 422 and "already set aside" in again.content.decode()
+    listed = client.get(f"/api/v1/stock/holds?work_order={wo.pk}", **auth).json()
+    assert [h["id"] for h in listed] == [hold["id"]]
+    assert client.delete(f"/api/v1/stock/holds/{hold['id']}", **auth).status_code == 204
+    assert not RemnantHold.objects.exists()
+
+
+@pytest.mark.django_db
+def test_api_stock_obligations_need_the_permissions(client, birch, admin):
+    wo = _work_order("Tags", birch, 1, admin)
+    revision = _draft("Coasters", birch, 1)
+    planned = PlannedMaterial.objects.get(work_order=wo)
+    quoter = make_user("quoter@example.com", "quotes.view", "workorders.view")
+    auth = _auth(quoter)
+    for url in (
+        "/api/v1/stock/committed",
+        "/api/v1/stock/short",
+        f"/api/v1/stock/check/quote-revisions/{revision.pk}",
+        f"/api/v1/stock/check/work-orders/{wo.pk}",
+        "/api/v1/stock/holds",
+    ):
+        assert client.get(url, **auth).status_code == 403, url
+    viewer = make_user("stockviewer@example.com", "stock.view", "workorders.view")
+    auth = _auth(viewer)
+    assert client.get(f"/api/v1/stock/check/work-orders/{wo.pk}", **auth).status_code == 200
+    response = client.post(
+        "/api/v1/stock/holds",
+        {"planned": str(planned.pk), "lot": str(planned.pk)},
+        content_type="application/json",
+        **auth,
+    )
+    assert response.status_code == 403
+    response = client.post(f"/api/v1/purchasing/work-orders/{wo.pk}/order-short", **auth)
+    assert response.status_code == 403

@@ -391,3 +391,432 @@ def update_bom_line(request, line_id: UUID, payload: BOMLineIn):
 def delete_bom_line(request, line_id: UUID):
     services.delete_bom_line(_bom_line(request, line_id))
     return Status(204, None)
+
+
+# ---------------------------------------------------------------------------
+# What work needs from stock (0.13.0 pages; API 0.13.1)
+# ---------------------------------------------------------------------------
+#
+# Quantities are in each material's stock unit; an area of sheet goods is a
+# fraction of a sheet. Only materials tracked in stock are counted.
+
+
+class WorkRef(Schema):
+    """A piece of work: kind is work_order, quote_revision or rough_estimate."""
+
+    kind: str
+    id: UUID
+    label: str
+
+
+class RemnantOut(Schema):
+    lot: UUID
+    number: str
+    material: UUID
+    size: str
+    length: Decimal | None
+    width: Decimal | None
+    dim_unit: str
+    qty_on_hand: Decimal
+    location_path: str
+    #: The work order it's set aside for, if any.
+    set_aside_for: str = ""
+
+    @staticmethod
+    def resolve_lot(obj):
+        return obj.pk
+
+    @staticmethod
+    def resolve_material(obj):
+        return obj.item.material_id
+
+    @staticmethod
+    def resolve_location_path(obj):
+        return obj.location.path
+
+    @staticmethod
+    def resolve_set_aside_for(obj):
+        if hasattr(obj, "set_aside_for"):  # worked out with the standing
+            return obj.set_aside_for
+        hold = getattr(obj, "hold", None)  # None when it has no hold
+        return hold.planned.work_order.number if hold is not None else ""
+
+
+class MaterialNeedOut(Schema):
+    material: UUID
+    name: str
+    unit: str
+    quantity: Decimal
+    #: A remnant set aside for it, counted toward the need first.
+    set_aside: Decimal
+
+
+class CommittedOut(Schema):
+    """Committed work in the order it gets stock: active work orders (planned
+    materials not yet used) and approved quotes or change orders not yet on a
+    work order."""
+
+    work: WorkRef
+    rush: bool
+    needs: list[MaterialNeedOut]
+    #: Materials it uses in amounts that aren't known.
+    unknown: list[UUID]
+
+
+class StandingOut(Schema):
+    """How one material stands for one piece of work, at its place in line.
+    state: covered (in stock), arriving (once what's on order comes in),
+    short, or unknown (how much is needed isn't known)."""
+
+    material: UUID
+    name: str
+    unit: str
+    need: Decimal | None
+    set_aside: Decimal
+    on_hand: Decimal
+    #: Needed by committed work ahead of it, and which.
+    ahead: Decimal
+    ahead_of_it: list[WorkRef]
+    on_order: Decimal
+    expected: dt.date | None
+    state: str
+    short: Decimal
+    #: Work behind it this would leave short (a rush quote going ahead).
+    takes_from: list[WorkRef]
+    #: Also on other sent quotes and open rough estimates: shown, not subtracted.
+    quoted: Decimal
+    quoted_on: list[WorkRef]
+    #: Free remnants of it, smallest first.
+    remnants: list[RemnantOut]
+
+
+class LineNeedOut(Schema):
+    material: UUID
+    #: In the stock unit; null when it isn't known or can't be converted.
+    quantity: Decimal | None
+    #: As the line says it.
+    said_quantity: Decimal | None
+    said_unit: str
+    state: str
+
+
+class LineCheckOut(Schema):
+    line: UUID
+    description: str
+    needs: list[LineNeedOut]
+
+
+class StockCheckOut(Schema):
+    #: The worst state of its materials; "" when it uses nothing tracked in stock.
+    state: str
+    short: bool
+    lines: list[LineCheckOut]
+    materials: list[StandingOut]
+
+
+class PlannedCheckOut(Schema):
+    planned: UUID
+    description: str
+    standing: StandingOut | None
+
+
+class ShortfallOut(Schema):
+    material: UUID
+    name: str
+    unit: str
+    #: By all committed work.
+    needed: Decimal
+    on_hand: Decimal
+    on_order: Decimal
+    expected: dt.date | None
+    #: Beyond what's on hand and on order.
+    short: Decimal
+    #: The work left short, first in line first.
+    work: list[WorkRef]
+
+
+class HoldOut(Schema):
+    id: UUID
+    lot: UUID
+    lot_number: str
+    size: str
+    qty_on_hand: Decimal
+    planned: UUID
+    work_order: UUID
+    work_order_number: str
+    created_at: dt.datetime
+
+    @staticmethod
+    def resolve_lot(obj):
+        return obj.lot_id
+
+    @staticmethod
+    def resolve_lot_number(obj):
+        return obj.lot.number
+
+    @staticmethod
+    def resolve_size(obj):
+        return obj.lot.size
+
+    @staticmethod
+    def resolve_qty_on_hand(obj):
+        return obj.lot.qty_on_hand
+
+    @staticmethod
+    def resolve_planned(obj):
+        return obj.planned_id
+
+    @staticmethod
+    def resolve_work_order(obj):
+        return obj.planned.work_order_id
+
+    @staticmethod
+    def resolve_work_order_number(obj):
+        return obj.planned.work_order.number
+
+
+class HoldIn(Schema):
+    #: The work order's planned material it's for.
+    planned: UUID
+    #: A remnant of that material, on hand.
+    lot: UUID
+
+
+def _refs(work) -> list[dict]:
+    return [{"kind": w.kind, "id": w.id, "label": w.label} for w in work if w is not None]
+
+
+def _remnant(lot, for_wo: str):
+    lot.set_aside_for = for_wo
+    return lot
+
+
+def _standing(s) -> dict:
+    m = s.material
+    return {
+        "material": m.pk,
+        "name": str(m),
+        "unit": m.unit,
+        "need": s.need,
+        "set_aside": s.held,
+        "on_hand": s.on_hand,
+        "ahead": s.ahead,
+        "ahead_of_it": _refs(s.ahead_work),
+        "on_order": s.on_order,
+        "expected": s.expected,
+        "state": s.state,
+        "short": s.short,
+        "takes_from": _refs(s.takes_from_work),
+        "quoted": s.quoted,
+        "quoted_on": _refs(s.quoted_work),
+        "remnants": [_remnant(lot, who) for lot, who in s.remnants],
+    }
+
+
+def _check(lines, check) -> dict:
+    from . import obligations
+
+    if check is None:
+        return {"state": "", "short": False, "lines": [], "materials": []}
+    out_lines = []
+    for line in lines:
+        needs = [
+            {
+                "material": n.material_id,
+                "quantity": n.quantity,
+                "said_quantity": n.said[0],
+                "said_unit": n.said[1],
+                "state": (
+                    obligations.UNKNOWN
+                    if n.quantity is None
+                    else check.standings[n.material_id].state
+                ),
+            }
+            for n in check.lines.get(line.pk, [])
+            if n.material_id in check.standings
+        ]
+        if needs:
+            out_lines.append({"line": line.pk, "description": line.description, "needs": needs})
+    return {
+        "state": check.worst,
+        "short": bool(check.short),
+        "lines": out_lines,
+        "materials": [_standing(s) for s in check.standings.values()],
+    }
+
+
+@router.get("/committed", response=list[CommittedOut])
+def committed_work(request):
+    """Committed work in the order it gets stock: the schedule's queue order
+    (priority, then promised and due dates, then moves made in the queue)."""
+    from . import obligations
+
+    _view(request)
+    claims = obligations.committed()
+    ids = {m for c in claims for m in (*c.needs, *c.unknown)}
+    materials = {str(m.pk): m for m in Material.objects.filter(pk__in=ids)}
+    out = []
+    for claim in claims:
+        if not claim.needs and not claim.unknown:
+            continue
+        out.append(
+            {
+                "work": _refs([claim.ref])[0],
+                "rush": claim.rush,
+                "needs": [
+                    {
+                        "material": m,
+                        "name": str(materials[m]),
+                        "unit": materials[m].unit,
+                        "quantity": qty,
+                        "set_aside": claim.held.get(m, obligations.ZERO),
+                    }
+                    for m, qty in sorted(claim.needs.items())
+                ],
+                "unknown": sorted(claim.unknown),
+            }
+        )
+    return out
+
+
+@router.get("/short", response=list[ShortfallOut])
+def short_for_work(request):
+    """Tracked materials committed work needs more of than is on hand and on
+    order: the restock list's Short for committed work."""
+    from . import obligations
+
+    _view(request)
+    return [
+        {
+            "material": f.material.pk,
+            "name": str(f.material),
+            "unit": f.material.unit,
+            "needed": f.needed,
+            "on_hand": f.on_hand,
+            "on_order": f.on_order,
+            "expected": f.expected,
+            "short": f.short,
+            "work": _refs(f.work),
+        }
+        for f in obligations.shortfalls()
+    ]
+
+
+@router.get("/check/quote-revisions/{revision_id}", response=StockCheckOut)
+def check_quote_revision(request, revision_id: UUID):
+    """Whether a quote revision's materials are in stock, as its page shows
+    them: not being committed, it's placed after committed work of its priority
+    or higher (rush first, as is a quote with a rush fee line)."""
+    from trammel.quotes.models import QuoteRevision
+
+    from . import obligations
+
+    _view(request)
+    revision = access.get_or_404(
+        request.actor,
+        "quotes.view",
+        QuoteRevision.objects.select_related("quote__job"),
+        pk=revision_id,
+    )
+    return _check(*obligations.check_revision(revision))
+
+
+@router.get("/check/rough-estimates/{rough_id}", response=StockCheckOut)
+def check_rough_estimate(request, rough_id: UUID):
+    from trammel.quotes.models import RoughEstimate
+
+    from . import obligations
+
+    _view(request)
+    rough = access.get_or_404(
+        request.actor, "quotes.view_rough_estimates", RoughEstimate.objects.all(), pk=rough_id
+    )
+    return _check(*obligations.check_rough(rough))
+
+
+@router.get("/check/work-orders/{wo_id}", response=list[PlannedCheckOut])
+def check_work_order(request, wo_id: UUID):
+    """A work order's planned materials at its place in line; empty once it's
+    no longer active. A planned material not tracked in stock has no standing."""
+    from trammel.workorders.models import WorkOrder
+
+    from . import obligations
+
+    _view(request)
+    wo = access.get_or_404(request.actor, "workorders.view", WorkOrder.objects.all(), pk=wo_id)
+    found = obligations.check_work_order(wo)
+    planned = wo.planned_materials.in_bulk(list(found))
+    return [
+        {
+            "planned": pk,
+            "description": planned[pk].description,
+            "standing": _standing(s) if s is not None else None,
+        }
+        for pk, s in found.items()
+    ]
+
+
+def _planned(request, pk, perm):
+    from trammel.workorders.models import PlannedMaterial
+
+    planned = get_object_or_404(
+        PlannedMaterial.objects.select_related("work_order__job", "material"), pk=pk
+    )
+    access.require(request.actor, perm, planned.work_order)
+    return planned
+
+
+@router.get("/planned/{planned_id}/remnants", response=list[RemnantOut])
+def planned_remnants(
+    request,
+    planned_id: UUID,
+    length: Decimal | None = None,
+    width: Decimal | None = None,
+    unit: str = "in",
+):
+    """Remnants of a planned material's material, at least `length` × `width`
+    either way round, smallest first: the ones to choose from to set aside."""
+    _view(request)
+    planned = _planned(request, planned_id, "workorders.view")
+    if planned.material_id is None:
+        return []
+    if unit not in services.AREA_OF:
+        raise ValidationError({"unit": ["Not a unit of length."]})
+    found = services.remnants(planned.material, length=length, width=width, unit=unit)
+    return found.select_related("hold__planned__work_order")[:200]
+
+
+@router.get("/holds", response=list[HoldOut])
+def list_holds(request, work_order: UUID | None = None):
+    """Remnants set aside for work orders' planned materials."""
+    from .models import RemnantHold
+
+    _view(request)
+    qs = RemnantHold.objects.select_related("lot", "planned__work_order").order_by("created_at")
+    if work_order:
+        qs = qs.filter(planned__work_order_id=work_order)
+    return qs
+
+
+@router.post("/holds", response={201: HoldOut})
+def hold_remnant(request, payload: HoldIn):
+    """Set a remnant aside for a planned material: it counts toward that need
+    first and isn't available to other work."""
+    access.require(request.actor, "stock.edit")
+    planned = _planned(request, payload.planned, "workorders.edit")
+    lot = get_object_or_404(StockLot, pk=payload.lot)
+    hold = services.hold_remnant(planned, lot, user=request.actor.user)
+    return Status(201, hold)
+
+
+@router.delete("/holds/{hold_id}", response={204: None})
+def release_hold(request, hold_id: UUID):
+    from .models import RemnantHold
+
+    access.require(request.actor, "stock.edit")
+    hold = get_object_or_404(
+        RemnantHold.objects.select_related("planned__work_order", "lot"), pk=hold_id
+    )
+    access.require(request.actor, "workorders.edit", hold.planned.work_order)
+    services.release_hold(hold)
+    return Status(204, None)

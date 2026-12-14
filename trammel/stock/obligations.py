@@ -114,6 +114,21 @@ def _tracked(material_ids) -> dict:
 # ---------------------------------------------------------------------------
 
 
+WORK_ORDER = "work_order"
+QUOTE_REVISION = "quote_revision"
+ROUGH_ESTIMATE = "rough_estimate"
+
+
+@dataclass(frozen=True)
+class Work:
+    """Which piece of work: a work order, a quote revision or a rough estimate
+    (0.13.1, for the API)."""
+
+    kind: str
+    id: str
+    label: str
+
+
 @dataclass
 class Claim:
     """Work that needs stock: its place in line and what it needs, net of any
@@ -123,6 +138,8 @@ class Claim:
     label: str
     url: str
     rush: bool = False
+    #: Which work it is; None for the quote or estimate being checked.
+    ref: Work | None = None
     needs: dict = field(default_factory=dict)  # material id → Decimal, stock unit
     unknown: set = field(default_factory=set)  # material ids needed in unknown amounts
     held: dict = field(default_factory=dict)  # material id → remnant set aside
@@ -182,6 +199,7 @@ def _work_order_claims(work_orders) -> dict:
             url=wo.get_absolute_url(),
             rush=job.priority == Priority.RUSH,
             work_order=wo,
+            ref=Work(WORK_ORDER, str(wo.pk), wo.number),
         )
     planned_total: dict = {}
     for p in planned:
@@ -264,13 +282,15 @@ def _approved_claims() -> list[Claim]:
     claims = []
     for revision in revisions:
         job = revision.quote.job
+        label = f"{revision.quote.number} rev {revision.number}"
         claim = Claim(
             key=_key(
                 job.priority, job.promised_date, job.due_date, revision.created_at, revision.pk
             ),
-            label=f"{revision.quote.number} rev {revision.number}",
+            label=label,
             url=revision.get_absolute_url(),
             rush=job.priority == Priority.RUSH,
+            ref=Work(QUOTE_REVISION, str(revision.pk), label),
         )
         _add_lines(claim, list(revision.included_lines().select_related("product")))
         claims.append(claim)
@@ -370,17 +390,29 @@ class Standing:
     need: Decimal | None
     on_hand: Decimal
     ahead: Decimal  # needed by work ahead of it
-    ahead_labels: list
+    ahead_work: list  # [Work], first in line first
     on_order: Decimal
     expected: dt.date | None
     state: str
     short: Decimal = ZERO
     #: Work behind it this would leave short: it takes stock committed to them.
-    takes_from: list = field(default_factory=list)
+    takes_from_work: list = field(default_factory=list)
     held: Decimal = ZERO  # remnant set aside for it
     remnants: list = field(default_factory=list)
     quoted: Decimal = ZERO  # also on other sent quotes and open rough estimates
-    quoted_labels: list = field(default_factory=list)
+    quoted_work: list = field(default_factory=list)
+
+    @property
+    def ahead_labels(self) -> list[str]:
+        return [w.label for w in self.ahead_work]
+
+    @property
+    def takes_from(self) -> list[str]:
+        return [w.label for w in self.takes_from_work]
+
+    @property
+    def quoted_labels(self) -> list[str]:
+        return [w.label for w in self.quoted_work]
 
     @property
     def available(self) -> Decimal:
@@ -400,12 +432,12 @@ def stand(claim: Claim, at: int, claims: list[Claim], supplies: dict) -> dict:
         s = supplies.get(material_id)
         if s is None:
             continue
-        ahead, labels = ZERO, []
+        ahead, work = ZERO, []
         for other in claims[:at]:
             qty = max(other.needs.get(material_id, ZERO) - other.held.get(material_id, ZERO), ZERO)
             if qty > 0:
                 ahead += qty
-                labels.append(other.label)
+                work.append(other.ref)
         held = claim.held.get(material_id, ZERO)
         need = claim.needs.get(material_id)
         standing = Standing(
@@ -413,7 +445,7 @@ def stand(claim: Claim, at: int, claims: list[Claim], supplies: dict) -> dict:
             need=need,
             on_hand=s.on_hand,
             ahead=ahead,
-            ahead_labels=labels,
+            ahead_work=work,
             on_order=s.on_order,
             expected=s.expected,
             state=COVERED,
@@ -444,7 +476,7 @@ def stand(claim: Claim, at: int, claims: list[Claim], supplies: dict) -> dict:
                 if qty <= 0:
                     continue
                 if left < qty <= left + rest:
-                    standing.takes_from.append(other.label)
+                    standing.takes_from_work.append(other.ref)
                 left -= qty
         out[material_id] = standing
     return out
@@ -457,7 +489,7 @@ def _place(claim: Claim, claims: list[Claim]) -> int:
 
 
 def _also_quoted(material_ids, *, revision=None, rough=None) -> dict:
-    """{material id: (quantity, [labels])} on other sent quotes and open rough
+    """{material id: (quantity, [Work])} on other sent quotes and open rough
     estimates. Shown, never taken off what's available."""
     from trammel.quotes.models import QuoteRevision, RoughEstimate, Status
 
@@ -472,15 +504,21 @@ def _also_quoted(material_ids, *, revision=None, rough=None) -> dict:
     roughs = RoughEstimate.objects.filter(state=RoughEstimate.State.OPEN)
     if rough is not None:
         roughs = roughs.exclude(pk=rough.pk)
-    sources = [(f"{r.quote.number} rev {r.number}", list(r.included_lines())) for r in revisions]
-    sources += [(r.number, list(r.lines.all())) for r in roughs]
-    for label, lines in sources:
-        claim = Claim(key=(), label=label, url="")
+    sources = [
+        (
+            Work(QUOTE_REVISION, str(r.pk), f"{r.quote.number} rev {r.number}"),
+            list(r.included_lines()),
+        )
+        for r in revisions
+    ]
+    sources += [(Work(ROUGH_ESTIMATE, str(r.pk), r.number), list(r.lines.all())) for r in roughs]
+    for ref, lines in sources:
+        claim = Claim(key=(), label=ref.label, url="", ref=ref)
         _add_lines(claim, lines)
         for material_id, qty in claim.needs.items():
             if material_id in material_ids:
-                total, labels = out.get(material_id, (ZERO, []))
-                out[material_id] = (total + qty, [*labels, label])
+                total, work = out.get(material_id, (ZERO, []))
+                out[material_id] = (total + qty, [*work, ref])
     return out
 
 
@@ -528,9 +566,29 @@ def check_document(lines, *, revision=None, rough=None, rush: bool = False) -> C
     supplies = supply(set(claim.needs) | claim.unknown)
     standings = stand(claim, _place(claim, claims), claims, supplies)
     quoted = _also_quoted(set(standings), revision=revision, rough=rough)
-    for material_id, (qty, labels) in quoted.items():
-        standings[material_id].quoted, standings[material_id].quoted_labels = qty, labels
+    for material_id, (qty, work) in quoted.items():
+        standings[material_id].quoted, standings[material_id].quoted_work = qty, work
     return Check(lines=per_line, standings=standings)
+
+
+def has_rush_fee(lines) -> bool:
+    """A quote with an included rush fee line becomes a Rush job when approved,
+    so it's checked as rush."""
+    return any(
+        getattr(line, "kind", "") == "rush" and getattr(line, "included", False) for line in lines
+    )
+
+
+def check_revision(revision) -> tuple[list, Check | None]:
+    """A quote revision's lines (every line, options too, as its page shows
+    them) and how they stand."""
+    lines = list(revision.lines.select_related("product", "material"))
+    return lines, check_document(lines, revision=revision, rush=has_rush_fee(lines))
+
+
+def check_rough(rough) -> tuple[list, Check | None]:
+    lines = list(rough.lines.all())
+    return lines, check_document(lines, rough=rough)
 
 
 def check_work_order(wo) -> dict:
@@ -565,7 +623,11 @@ class Shortfall:
     on_order: Decimal
     expected: dt.date | None
     short: Decimal  # beyond what's on hand and on order
-    labels: list  # the work left short, first in line first
+    work: list  # [Work] left short, first in line first
+
+    @property
+    def labels(self) -> list[str]:
+        return [w.label for w in self.work]
 
 
 def shortfalls() -> list[Shortfall]:
@@ -577,14 +639,14 @@ def shortfalls() -> list[Shortfall]:
     out = []
     for material_id, s in supplies.items():
         left = s.on_hand + s.on_order
-        needed, labels = ZERO, []
+        needed, work = ZERO, []
         for claim in claims:
             qty = max(claim.needs.get(material_id, ZERO) - claim.held.get(material_id, ZERO), ZERO)
             if qty <= 0:
                 continue
             needed += qty
             if qty > left:
-                labels.append(claim.label)
+                work.append(claim.ref)
             left -= qty
         if left < 0:
             out.append(
@@ -596,7 +658,7 @@ def shortfalls() -> list[Shortfall]:
                     on_order=s.on_order,
                     expected=s.expected,
                     short=-left,
-                    labels=labels,
+                    work=work,
                 )
             )
     return sorted(out, key=lambda f: f.material.name.lower())

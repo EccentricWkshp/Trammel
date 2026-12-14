@@ -189,6 +189,21 @@ def test_api_flow_and_every_get_endpoint(api):
         "label": "jobs.job",
         "object_id": job["id"],
     }
+    # For the stock checks (0.13.1): a rough estimate, and a planned material.
+    from trammel.quotes import rough as roughs
+    from trammel.quotes.models import RoughEstimate
+    from trammel.workorders.models import PlannedMaterial
+
+    ids["rough_id"] = str(roughs.create_rough_estimate(RoughEstimate(title="Shelves")).pk)
+    ids["planned_id"] = str(
+        PlannedMaterial.objects.create(
+            work_order_id=wo["id"],
+            material_id=material["id"],
+            description="Walnut",
+            quantity="2",
+            unit="board_ft",
+        ).pk
+    )
     # The portal on Cloudflare's status, with its module on (not deployed).
     from trammel.core import modules
 
