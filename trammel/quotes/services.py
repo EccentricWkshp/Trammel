@@ -113,8 +113,12 @@ def delete_quote(quote: Quote, *, reason: str = "") -> None:
     """Move an unsent quote or change order, with its revisions, to the trash."""
     if problem := can_delete(quote):
         raise ValidationError(problem)
+    from .rough import unquote
+
     quote.delete()
     audit.record_delete(quote, reason=reason)
+    # A rough estimate it was made from is open again, to quote another time.
+    unquote(quote)
 
 
 @transaction.atomic

@@ -31,6 +31,12 @@ def file_preview(
     instead of as a picture; the picture stays the fallback."""
     blob = revision.blob
     inline = blob.is_previewable_inline
+    # The picture's and mesh's addresses are the document's, the same for every
+    # revision, and browsers keep them for an hour: name the file's content in
+    # them, so a new revision's preview isn't the old one from the cache.
+    version = f"v={blob.sha256[:16]}"
+    thumb_url = _versioned(thumb_url, version)
+    model = _versioned(model, version)
     return {
         "model": model if blob.kind in MODEL_KINDS else "",
         "model_info": json.dumps(blob.model) if model and blob.model else "",
@@ -48,6 +54,12 @@ def file_preview(
         "alt": alt,
         "lazy": lazy,
     }
+
+
+def _versioned(url: str, version: str) -> str:
+    if not url:
+        return url
+    return f"{url}{'&' if '?' in url else '?'}{version}"
 
 
 def _metric(context) -> bool:

@@ -131,6 +131,22 @@ def test_turning_it_into_a_quote_makes_the_customer_job_and_quote(rough, laser, 
 
 
 @pytest.mark.django_db
+def test_deleting_its_quote_opens_it_again(rough, laser, ply):  # noqa: F811
+    _add_laser(rough, laser, ply)
+    with audit.acting_as(SYSTEM):
+        revision = service.to_quote(rough, title="Coasters")
+        quotes.delete_quote(revision.quote)
+    rough.refresh_from_db()
+    assert (rough.state, rough.quote) == (RoughEstimate.State.OPEN, None)
+    # It can be quoted again.
+    with audit.acting_as(SYSTEM):
+        again = service.to_quote(rough, title="Coasters")
+    assert again.quote != revision.quote
+    rough.refresh_from_db()
+    assert rough.quote == again.quote
+
+
+@pytest.mark.django_db
 def test_a_walk_in_and_an_archived_material(rough, laser, ply):  # noqa: F811
     _add_laser(rough, laser, ply)
     ply.is_active = False

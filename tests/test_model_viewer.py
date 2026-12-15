@@ -141,7 +141,7 @@ def test_a_model_opens_in_the_viewer_from_its_card(
     assert gzip.decompress(body).startswith(meshes.MAGIC)
 
     page = admin_client.get(f"/customers/{customer.pk}/?tab=files").content.decode()
-    assert f'data-model="/files/{rev.document.pk}/model/"' in page
+    assert f'data-model="/files/{rev.document.pk}/model/?v={rev.blob.sha256[:16]}"' in page
     assert "data-model-info=" in page and 'data-units="imperial"' in page
     # Its size on the card, in the shop's units.
     assert "1 × 2 × 0.5 in" in page

@@ -101,6 +101,6 @@ def test_a_step_file_gets_a_picture_and_opens_in_the_viewer(
     assert (blob.kind, blob.thumb_state) == ("step", "ready")
     assert blob.thumbnail.endswith(".webp") and blob.mesh.endswith(".mesh.gz")
     page = admin_client.get(f"/customers/{customer.pk}/?tab=files").content.decode()
-    assert f'data-model="/files/{rev.document.pk}/model/"' in page
+    assert f'data-model="/files/{rev.document.pk}/model/?v={rev.blob.sha256[:16]}"' in page
     assert "1 × 2 × 0.5 in" in page
     assert admin_client.get(f"/files/{rev.document.pk}/model/").status_code == 200

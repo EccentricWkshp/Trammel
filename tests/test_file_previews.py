@@ -200,7 +200,8 @@ def test_previews_are_served_and_open_from_the_card(
     # The picture opens the preview over the page (a new tab without script);
     # a DXF itself only downloads.
     assert (
-        f'href="/files/{rev.document.pk}/thumbnail/" target="_blank" rel="noopener" '
+        f'href="/files/{rev.document.pk}/thumbnail/?v={rev.blob.sha256[:16]}" target="_blank" '
+        'rel="noopener" '
         'data-lightbox="bracket.dxf"'
     ) in page
     assert "previews.js" in page

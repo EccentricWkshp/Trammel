@@ -205,6 +205,20 @@ def reopen(rough: RoughEstimate) -> None:
     audit.record("rough_estimate.reopen", rough, summary=f"Reopened rough estimate {rough.number}")
 
 
+def unquote(quote) -> None:
+    """The quote a rough estimate was turned into is deleted: the rough estimate
+    is open again, no longer tied to it (and the trash can purge the quote)."""
+    for rough in RoughEstimate.objects.filter(quote=quote):
+        rough.quote = None
+        rough.state = RoughEstimate.State.OPEN
+        rough.save(update_fields=["quote", "state", "updated_at"])
+        audit.record(
+            "rough_estimate.reopen",
+            rough,
+            summary=f"Reopened rough estimate {rough.number}: quote {quote.number} was deleted",
+        )
+
+
 @transaction.atomic
 def delete_rough_estimate(rough: RoughEstimate, *, reason: str = "") -> None:
     if rough.state == RoughEstimate.State.QUOTED:

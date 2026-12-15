@@ -335,6 +335,38 @@ def test_upload_dedupes_and_versions(admin, customer):
 
 
 @pytest.mark.django_db
+def test_a_new_revision_s_preview_has_its_own_address(admin_client, admin, customer):
+    """Browsers keep a preview for an hour, and its address is the document's:
+    the file's content is named in it, so a new revision's isn't the old one."""
+
+    def picture(colour):
+        buf = io.BytesIO()
+        Image.new("RGB", (8, 6), colour).save(buf, "PNG")
+        return buf.getvalue()
+
+    rev1 = services.upload(
+        SimpleUploadedFile("tags.png", picture("blue")),
+        name="tags.png",
+        attach_to=customer,
+        user=admin,
+    )
+    tasks.run_pending()
+    page = admin_client.get(f"{customer.get_absolute_url()}?tab=files").content.decode()
+    thumb = f"/files/{rev1.document.pk}/thumbnail/"
+    assert f"{thumb}?v={rev1.blob.sha256[:16]}" in page
+    rev2 = services.upload(
+        SimpleUploadedFile("tags.png", picture("red")),
+        name="tags.png",
+        document=rev1.document,
+        user=admin,
+    )
+    # While it's being made, the placeholder waits for the new one's address.
+    page = admin_client.get(f"{customer.get_absolute_url()}?tab=files").content.decode()
+    assert f'data-preview-src="{thumb}?v={rev2.blob.sha256[:16]}"' in page
+    assert rev1.blob.sha256[:16] not in page
+
+
+@pytest.mark.django_db
 def test_gps_stripped_on_upload_and_thumbnail_generated(
     admin, customer, django_capture_on_commit_callbacks
 ):
